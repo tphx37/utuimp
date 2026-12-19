@@ -68,7 +68,7 @@ func TestSettingsScrollKeepsRowsInOrder(t *testing.T) {
 		settingsKey(m, "down")
 	}
 	v := m.View()
-	for _, want := range []string{"Music folder", "Interface", "Language", "› Theme"} {
+	for _, want := range []string{"Music folder", "Interface", "Language", "│ Theme"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("missing %q:\n%s", want, v)
 		}

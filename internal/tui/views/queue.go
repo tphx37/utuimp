@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/tphx37/utuimp/internal/provider"
 	"github.com/tphx37/utuimp/internal/tui/styles"
 )
@@ -95,6 +96,16 @@ func (m *QueueModel) View() string {
 			m.list.Width(),
 		)
 	}
+	if styles.TouchUI {
+		w := max(1, m.list.Width())
+		start := m.touchStart()
+		rows := []string{styles.Header.Render(m.list.Title), styles.QueueItemMuted.Render(strings.Repeat("─", w))}
+		for i := start; i < min(len(m.tracks), start+max(1, m.list.Height()-2)); i++ {
+			t := m.tracks[i]
+			rows = append(rows, styles.TouchRow(ansi.Truncate(fmt.Sprintf(" %d   %s · %s", i+1, t.Title, t.Artist), w, "…"), w, i == m.list.Index(), false, false))
+		}
+		return strings.Join(rows, "\n")
+	}
 	return m.list.View()
 }
 
@@ -111,3 +122,17 @@ func queueTrackLine(t provider.Track, idx, selected int) string {
 }
 
 var _ = queueTrackLine // used as reference; list.Model handles rendering
+
+func (m *QueueModel) touchStart() int {
+	count := max(1, m.list.Height()-2)
+	return min(max(0, m.list.Index()-count/2), max(0, len(m.tracks)-count))
+}
+
+func (m *QueueModel) TouchSelect(y int) bool {
+	idx := m.touchStart() + y - 2
+	if y < 2 || idx >= len(m.tracks) {
+		return false
+	}
+	m.Select(idx)
+	return true
+}

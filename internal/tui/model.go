@@ -618,6 +618,15 @@ type Model struct {
 	repeatAt, heldAt time.Time
 	rawHoldAt        time.Time
 	viewW, viewH     int
+	tvMode           bool
+	tvCursor         int
+	tvMenuOpen       bool
+	tvModeQueue      bool
+	touchMode        bool
+	touchMoreOpen    bool
+	touchMoreIdx     int
+	queueMiniHover   bool
+	mouse            mouseState
 	viewSec          int
 	lyricsTickAt     time.Time // when its frame is due (see nextFrame)
 	// seekTarget/seekAt guard against stale positions right after a seek.
@@ -739,7 +748,7 @@ func New(cfg *config.Config, prov provider.Provider, plyr player.Player, opts Op
 		memProfiling: opts.MemProfiling,
 		preMuteVol:   -1,
 		artMode:      cfg.AlbumArt,
-		coverView:    cfg.Layout == LayoutCover,
+		coverView:    cfg.Layout == LayoutCover || opts.TVMode || opts.TouchMode,
 		coverPlain:   cfg.CoverHideLyrics,
 		hintsHidden:  cfg.HideHints,
 		artwork:      artworkCache{rendered: map[art.Size][]string{}},
@@ -753,7 +762,10 @@ func New(cfg *config.Config, prov provider.Provider, plyr player.Player, opts Op
 		measureCellAsp:  cellAspect,
 		queueMiniCursor: -1,
 		emptyQueueHint:  opts.EmptyQueueHint,
+		tvMode:          opts.TVMode,
+		touchMode:       opts.TouchMode,
 	}
+	styles.TouchUI = opts.TouchMode || opts.TVMode
 	if plyr != nil {
 		m.stateCh = plyr.Subscribe()
 	}
@@ -1350,10 +1362,16 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 
 	case feedResultMsg:
 		if msg.err != nil {
-			if errors.Is(msg.err, provider.ErrNotReady) && m.player != nil {
-				m.feedP.m.SetLoading()
-				cmds = append(cmds, m.fetchFeedCmd())
-				break
+			if errors.Is(msg.err, provider.ErrNotReady) {
+				if m.player != nil {
+					m.feedP.m.SetLoading()
+					cmds = append(cmds, m.fetchFeedCmd())
+					break
+				}
+				if m.engineStarting() {
+					m.feedP.m.SetLoading()
+					break
+				}
 			}
 			m.feedP.m.SetError(msg.err)
 			m.appendLog(fmt.Sprintf("[feed] error: %v", msg.err))
@@ -1720,7 +1738,7 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 		if m.searchQuery != "" {
 			cmds = append(cmds, m.scheduleSearch(m.searchQuery))
 		}
-		if m.activePanel >= 0 && m.panels[m.activePanel] == m.feedP && m.feedP.m.NeedsLoad() {
+		if m.feedP.m.Loading() || (m.activePanel >= 0 && m.panels[m.activePanel] == m.feedP && m.feedP.m.NeedsLoad()) {
 			m.feedP.m.SetLoading()
 			cmds = append(cmds, m.fetchFeedCmd())
 		}
@@ -1759,6 +1777,9 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 	case InitErrMsg:
 		m.appendLog("[init error] " + msg.Err.Error())
 		m.engineErr = msg.Err.Error()
+		if m.feedP.m.Loading() {
+			m.feedP.m.SetError(msg.Err)
+		}
 		if m.linkOffer != nil && m.linkOffer.loading {
 			m.pendingLink = nil
 			m.linkOffer.loading = false
@@ -1811,10 +1832,16 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 	case errMsg:
 		m.appendLog("[error] " + msg.err.Error())
 		m.errMsg = i18n.T(msg.err.Error())
-		if errors.Is(msg.err, errNotConnected) && m.engineErr != "" {
-			m.errMsg = m.engineErr
-		}
 		m.errExpiry = time.Now().Add(3 * time.Second)
+		if errors.Is(msg.err, errNotConnected) {
+			switch {
+			case m.engineErr != "":
+				m.errMsg = m.engineErr
+			case m.engineStarting():
+				// The status line already shows that the service is connecting.
+				m.errMsg = ""
+			}
+		}
 
 	case playlistCreatedMsg:
 		m.errMsg = i18n.T("✓ Playlist \"") + msg.name + "\" saved"
@@ -1928,6 +1955,21 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 		cmd := m.handleKey(msg)
 		cmds = append(cmds, cmd)
 
+	case tea.MouseMotionMsg:
+		if m.touchMode || m.tvMode {
+			cmds = append(cmds, m.handleMouseMotion(msg))
+		}
+
+	case tea.MouseClickMsg:
+		if m.touchMode || m.tvMode {
+			cmds = append(cmds, m.handleMouseClick(msg))
+		}
+
+	case tea.MouseReleaseMsg:
+		if m.touchMode || m.tvMode {
+			cmds = append(cmds, m.handleMouseRelease(msg))
+		}
+
 	case tea.MouseWheelMsg:
 		// One notch = one step. Touchpads and high-resolution wheels send
 		// bursts; events closer than wheelGap in the same direction are
@@ -1973,6 +2015,9 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 const ctrlCWindow = 2 * time.Second
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.tvMode && msg.Code == tea.KeyBackspace && m.mode == modeNormal && m.prompt == nil && !m.settingsOpen() {
+		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+	}
 	k := msg.String()
 	// Translate shortcut keys only outside text entry. Preserve the original
 	// message in search, command and prompt modes so typed text is untouched.
@@ -2011,6 +2056,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 	if m.songMenu != nil {
 		return m.handleSongMenuKey(k)
+	}
+
+	if m.touchMoreOpen {
+		return m.handleTouchMoreKey(k)
 	}
 
 	if m.linkOffer != nil {
@@ -2052,6 +2101,10 @@ func (m *Model) handleSearchKey(k string, msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		m.mode = modeNormal
+		if m.tvMode {
+			m.activePanel = -1
+			m.tvMenuOpen = true
+		}
 		return nil
 	case "enter":
 		// Artist: open their albums in place of the results.
@@ -3175,6 +3228,10 @@ func (m *Model) handleNormalKey(msg tea.KeyPressMsg, k string) tea.Cmd {
 		}
 	}
 
+	if cmd, handled := m.handleTVKey(k); handled {
+		return cmd
+	}
+
 	if k == "i" {
 		m.lastKey = ""
 		return m.openSongMenu()
@@ -3220,9 +3277,17 @@ func (m *Model) handleNormalKey(msg tea.KeyPressMsg, k string) tea.Cmd {
 	}
 	if m.coverView && k == "esc" && m.activePanel < 0 && m.queueMiniCursor < 0 {
 		m.lastKey = ""
+		if m.tvMode {
+			m.tvModeQueue = false
+			return nil
+		}
 		return m.coverHome()
 	}
 	if m.coverView && k == "esc" && m.activePanel >= 0 && m.panels[m.activePanel] == m.lyricsP && !m.lyricsP.m.PickerOpen() {
+		if m.tvMode {
+			m.activePanel = -1
+			m.lastKey = ""
+		}
 		return nil
 	}
 	// Picking a song in the hidden queue shows it.
@@ -3396,6 +3461,10 @@ func (m *Model) handleNormalKey(msg tea.KeyPressMsg, k string) tea.Cmd {
 			closed := m.panels[m.activePanel]
 			m.activePanel = -1
 			m.lastKey = ""
+			if m.tvMode && closed != m.lyricsP {
+				m.tvMenuOpen = true
+				return nil
+			}
 			if m.coverView && closed != m.lyricsP {
 				return m.coverHome() // the cover view falls back to its home screen
 			}
@@ -3809,6 +3878,7 @@ func (m *Model) moveQueueMiniCursor(delta int) {
 	if n == 0 {
 		return
 	}
+	m.queueMiniHover = false
 	if m.queueMiniCursor < 0 {
 		if playing := playingQueueIdx(m.queueTracks, m.playerState.Track); playing >= 0 {
 			m.queueMiniCursor = playing + delta
@@ -3820,10 +3890,14 @@ func (m *Model) moveQueueMiniCursor(delta int) {
 	}
 	m.queueMiniCursor = max(0, min(m.queueMiniCursor, n-1))
 	rows := max(1, m.panelHeight()-2)
-	if m.queueMiniCursor < m.queueMiniOffset {
-		m.queueMiniOffset = m.queueMiniCursor
-	} else if m.queueMiniCursor >= m.queueMiniOffset+rows {
-		m.queueMiniOffset = m.queueMiniCursor - rows + 1
+	if m.coverView {
+		rows = max(1, m.coverPanelHeight()-2)
+	}
+	margin := min(3, max(0, rows-1))
+	if m.queueMiniCursor < m.queueMiniOffset+margin {
+		m.queueMiniOffset = max(0, m.queueMiniCursor-margin)
+	} else if m.queueMiniCursor >= m.queueMiniOffset+rows-margin {
+		m.queueMiniOffset = min(max(0, n-rows), m.queueMiniCursor-rows+1+margin)
 	}
 }
 
@@ -4139,7 +4213,11 @@ func (m *Model) viewNow() tea.View {
 	}
 	// Receive wheel events ourselves: otherwise the terminal turns one
 	// notch into several arrow presses (see the MouseWheelMsg case).
-	v.MouseMode = tea.MouseModeCellMotion
+	if m.touchMode || m.tvMode {
+		v.MouseMode = tea.MouseModeAllMotion
+	} else {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	v.ReportFocus = true // for the song notifications (see notifyWanted)
 	m.viewLast, m.viewHas, m.viewW, m.viewH = v, true, m.width, m.height
 	m.viewSec = int(m.smoothPosition().Seconds())
@@ -4231,6 +4309,7 @@ func (m *Model) introOpening() bool {
 
 // renderMain is the player's screen: the layout and any menu over it.
 func (m *Model) renderMain() string {
+	m.clearZones()
 	if m.lines != nil {
 		m.lines.labels = m.lines.labels[:0]
 	}
@@ -4240,21 +4319,63 @@ func (m *Model) renderMain() string {
 	} else {
 		content = m.renderBoxLayout()
 	}
+	if m.touchMode || m.tvMode {
+		m.scanZones(content)
+	}
 	if m.lines != nil {
 		m.lines.baseFrames = content
 		m.lines.overlayRect = fxRect{}
 	}
 	if m.mode == modePlaylistPicker {
-		content = m.overlay(content, m.renderPlaylistPickerModal())
+		box := m.renderPlaylistPickerModal()
+		content = m.overlay(content, box)
+		if m.touchMode && !m.playlistPickerLoading {
+			x, y := max(0, (m.width-lipgloss.Width(box))/2), max(0, (m.height-lipgloss.Height(box))/2)
+			start, end := m.pickerWindow()
+			for i := start; i < end; i++ {
+				m.addZone("playlist:item", x+1, y+4+i-start, lipgloss.Width(box)-2, 1, i)
+			}
+			if start > 0 {
+				m.addZone("playlist:up", x+1, y+3, lipgloss.Width(box)-2, 1)
+			}
+			if end < len(m.playlistPickerItems)+1 {
+				m.addZone("playlist:down", x+1, y+4+end-start, lipgloss.Width(box)-2, 1)
+			}
+			m.addZone("playlist:close", x+1, y+lipgloss.Height(box)-2, lipgloss.Width(box)-2, 1)
+		}
 	}
 	if m.songMenu != nil {
-		content = m.overlay(content, m.renderSongMenu())
+		box := m.renderSongMenu()
+		content = m.overlay(content, box)
+		m.registerSongMenuZones(box)
+	}
+	if m.touchMoreOpen {
+		box := m.renderTouchMore()
+		content = m.overlay(content, box)
+		m.registerTouchMoreZones(box)
 	}
 	if m.linkOffer != nil {
-		content = m.overlay(content, m.renderLinkOffer())
+		box := m.renderLinkOffer()
+		content = m.overlay(content, box)
+		if m.touchMode {
+			x, y := max(0, (m.width-lipgloss.Width(box))/2), max(0, (m.height-lipgloss.Height(box))/2)
+			if !m.linkOffer.loading && m.linkOffer.err == nil {
+				for i := range m.linkOffer.items {
+					m.addZone("link:item", x+1, y+4+i, lipgloss.Width(box)-2, 1, i)
+				}
+			}
+			m.addZone("link:close", x+1, y+lipgloss.Height(box)-2, lipgloss.Width(box)-2, 1)
+		}
 	}
 	if m.prompt != nil {
-		content = m.overlay(content, m.renderPrompt())
+		box := m.renderPrompt()
+		content = m.overlay(content, box)
+		if m.touchMode {
+			w, h := lipgloss.Width(box), lipgloss.Height(box)
+			x, y := max(0, (m.width-w)/2), max(0, (m.height-h)/2)+h-2
+			m.addZone("prompt:cancel", x+1, y, w/2-1, 1)
+			m.addZone("prompt:save", x+w/2, y, w/2-1, 1)
+		}
 	}
 	return content
 }
@@ -4349,8 +4470,16 @@ func (m *Model) renderBoxLayout() string {
 	}
 	sb.WriteString(boxBottom(w, m.volumeLabel(), npFocused) + "\n")
 
+	panelTopY := npH + 3
+	if m.touchMode {
+		panelH = max(1, panelH-m.touchRows())
+		sb.WriteString(m.renderTouchBar(w, npH+2) + "\n")
+		panelTopY += m.touchRows()
+	}
+
 	// ── Panel box(es) ──
-	if fullWidth {
+	switch {
+	case fullWidth:
 		var lines []string
 		switch {
 		case m.debugView:
@@ -4358,7 +4487,7 @@ func (m *Model) renderBoxLayout() string {
 		case m.mode == modeSearch:
 			lines = m.searchLines(inner-2, panelH)
 		case m.mode == modeCommand:
-			lines = m.commandLines(inner-2, panelH)
+			lines = m.commandLinesAt(inner-2, panelH, 2, panelTopY)
 		default:
 			p := m.panels[m.activePanel]
 			p.SetSize(inner-2, panelH)
@@ -4366,11 +4495,23 @@ func (m *Model) renderBoxLayout() string {
 		}
 		sb.WriteString(boxTop(w, i18n.T(""), true) + "\n")
 		for i := range panelH {
+			if m.mode == modeSearch && i >= 2 && i < panelH-2 {
+				m.addZone("search:row", 2, panelTopY+i, inner-2, 1, i-2)
+			} else if m.mode != modeSearch && m.mode != modeCommand {
+				m.addZone("panel:row", 2, panelTopY+i, inner-2, 1, i)
+			}
 			sb.WriteString(boxRow(safeIdx(lines, i), w, true) + "\n")
 		}
 		sb.WriteString(boxBottom(w, "", true) + "\n")
-	} else {
-		qLines := m.queuePanelLines(inner-2, panelH)
+	case m.tvMode && !m.tvModeQueue:
+		tvLines := m.renderTVPanel(inner-2, panelH, 2, panelTopY)
+		sb.WriteString(boxTop(w, i18n.T("Remote"), true) + "\n")
+		for i := range panelH {
+			sb.WriteString(boxRow(safeIdx(tvLines, i), w, true) + "\n")
+		}
+		sb.WriteString(boxBottom(w, "", true) + "\n")
+	default:
+		qLines := m.queuePanelLinesAt(inner-2, panelH, 2, panelTopY)
 		sb.WriteString(boxTop(w, i18n.T(""), false) + "\n")
 		for i := range panelH {
 			sb.WriteString(boxRow(safeIdx(qLines, i), w, false) + "\n")
@@ -4822,11 +4963,20 @@ func artRenderer() func(image.Image, art.Size) []string {
 // others are treated as warnings/errors (red with ⚠ prefix).
 func (m *Model) statusLine(contentW int) string {
 	if m.errMsg == "" {
-		if m.busyLabel == "" {
+		label := m.busyLabel
+		if label == "" && m.engineStarting() {
+			label = m.initStatus
+			if label == "" {
+				label = i18n.T("Loading data…")
+			}
+		} else if label == "" && m.playerState.Track == nil && (m.playerState.Loading || m.playerState.Playing) {
+			label = i18n.T("Loading track…")
+		}
+		if label == "" {
 			return ""
 		}
 		frames := [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-		text := truncateStr(m.busyLabel, max(10, contentW-2))
+		text := truncateStr(label, max(10, contentW-2))
 		return centerStr(styles.Spinner.Render(frames[m.glowStep%len(frames)])+" "+styles.QueueItemMuted.Render(text), contentW)
 	}
 	if strings.HasPrefix(m.errMsg, "✓") {
@@ -4858,10 +5008,10 @@ func (m *Model) nowPlayingTextLines(contentW, h int) []string {
 			}
 			return lines
 		}
-		if m.errMsg != "" {
+		if status := m.statusLine(contentW); status != "" {
 			// statusLine renders this identically and truncates to the width,
 			// which a message long enough to explain itself needs.
-			lines[max(0, mid-2)] = m.statusLine(contentW)
+			lines[max(0, mid-2)] = status
 		}
 		return lines
 	}
@@ -4894,15 +5044,35 @@ func (m *Model) nowPlayingTextLines(contentW, h int) []string {
 	if s, ok := m.label(labelTime, total, lipgloss.Width(total), alignLeft); ok {
 		totalS = s
 	}
-	progressLine := centerStr(elapsedS+"  "+
-		views.RenderProgressBar(pos, t.Duration, barW)+"  "+
-		totalS, contentW)
+	barStr := views.RenderProgressBar(pos, t.Duration, barW)
+	if m.isHovered("seek") || m.mouse.dragging == "seek" {
+		barStr = lipgloss.NewStyle().Bold(true).Render(barStr)
+	}
+	progressInner := elapsedS + "  " + barStr + "  " + totalS
+	progressLine := centerStr(progressInner, contentW)
+	if !m.coverView {
+		// Boxed mode: content starts at x=2, y=1; progressLine is row 4 (y=5).
+		pPad := max(0, (contentW-lipgloss.Width(progressInner))/2)
+		barX := 2 + pPad + lipgloss.Width(elapsedS) + 2
+		m.addZone("seek", barX, 5, barW, 1)
+	}
 
-	controls := centerStr(m.controlsText(t), contentW)
+	ctlStr := m.controlsText(t)
+	controls := centerStr(ctlStr, contentW)
 	if m.pixButtons() && contentW >= linesCtlCols {
 		// The buttons are a picture: their cells stay empty, bar the
 		// mark that tells where they are.
 		controls = centerStr(string(linesCtlMark)+strings.Repeat(" ", linesCtlCols-1), contentW)
+		if !m.coverView {
+			cPad := max(0, (contentW-linesCtlCols)/2)
+			sliceW := linesCtlCols / 4
+			ctlIDs := [4]string{"ctl:repeat", "ctl:shuffle", "ctl:play", "ctl:fav"}
+			for i, id := range ctlIDs {
+				m.addZone(id, 2+cPad+i*sliceW, 6, sliceW, 3)
+			}
+		}
+	} else if !m.coverView {
+		m.registerControlsTextZones(2+max(0, (contentW-lipgloss.Width(ctlStr))/2), 7)
 	}
 
 	errLine := m.statusLine(contentW)
@@ -4966,10 +5136,32 @@ func (m *Model) controlsText(t *provider.Track) string {
 		heartIcon, heartStyle = "♥", styles.FavoriteActive
 	}
 
-	return repeatStyle.Render(repeatIcon) + "   " +
-		shuffleStyle.Render("⇄") + "   " +
-		playStyle.Render(playIcon) + "   " +
-		heartStyle.Render(heartIcon)
+	styleBtn := func(id, icon string, base lipgloss.Style) string {
+		st := base
+		if m.isPressed(id) {
+			st = st.Bold(true).Reverse(true).Foreground(styles.ColorBorderFocus)
+		} else if m.isHovered(id) {
+			st = st.Bold(true).Underline(true).Foreground(styles.ColorBorderFocus)
+		}
+		return st.Render(" " + icon + " ")
+	}
+
+	return styleBtn("ctl:repeat", repeatIcon, repeatStyle) + " " +
+		styleBtn("ctl:shuffle", "⇄", shuffleStyle) + " " +
+		styleBtn("ctl:prev", "⏮", muted) + " " +
+		styleBtn("ctl:play", playIcon, playStyle) + " " +
+		styleBtn("ctl:next", "⏭", muted) + " " +
+		styleBtn("ctl:fav", heartIcon, heartStyle)
+}
+
+func (m *Model) registerControlsTextZones(startX, y int) {
+	// Each button rendered by controlsText is " X " (3 cells wide) separated by " " (1 cell).
+	ids := []string{"ctl:repeat", "ctl:shuffle", "ctl:prev", "ctl:play", "ctl:next", "ctl:fav"}
+	x := startX
+	for _, id := range ids {
+		m.addZone(id, x, y, 3, 1)
+		x += 4
+	}
 }
 
 // playingQueueIdx returns the queue position of the track the player reports as
@@ -4999,6 +5191,10 @@ func playingQueueIdx(tracks []provider.Track, playing *provider.Track) int {
 
 // queuePanelLines returns the Queue panel lines for the left split.
 func (m *Model) queuePanelLines(w, h int) []string {
+	return m.queuePanelLinesAt(w, h, 2, 0)
+}
+
+func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 	total := len(m.queue.m.Tracks())
 
 	// Header: "Queue  12 tracks"
@@ -5018,30 +5214,24 @@ func (m *Model) queuePanelLines(w, h int) []string {
 	tracks := m.queue.m.Tracks()
 	playingIdx := playingQueueIdx(tracks, m.playerState.Track)
 
-	var trackLines []string
-	for i, t := range tracks {
-		idx := fmt.Sprintf("%*d. ", indexW, i+1)
-		label := views.TrackLabel(t)
-		if i == m.queueMiniCursor {
-			marker := "▸ "
-			if i == playingIdx {
-				marker = "▶ "
-			}
-			line := truncateStr(label, w-2-indexW-2)
-			trackLines = append(trackLines, styles.Selected.Render(idx+marker+line))
-			continue
-		}
-		if i == playingIdx {
-			numStr := styles.ControlActive.Render(idx)
-			line := truncateStr(label, w-2-indexW-2)
-			trackLines = append(trackLines, numStr+styles.ControlActive.Render("▶ "+line))
-		} else {
-			numStr := styles.QueueItemMuted.Render(idx)
-			line := truncateStr(label, w-2-indexW-2)
-			trackLines = append(trackLines, numStr+styles.QueueItem.Render(line))
+	// header + sep occupy 2 lines; remaining rows hold track entries.
+	visibleRows := max(0, h-2)
+	maxOffset := max(0, len(tracks)-visibleRows)
+	if (m.touchMode || m.tvMode) && m.queueMiniCursor >= 0 && !m.queueMiniHover && visibleRows > 0 {
+		margin := min(3, max(0, visibleRows-1))
+		if m.queueMiniCursor < m.queueMiniOffset+margin {
+			m.queueMiniOffset = max(0, m.queueMiniCursor-margin)
+		} else if m.queueMiniCursor >= m.queueMiniOffset+visibleRows-margin {
+			m.queueMiniOffset = min(maxOffset, m.queueMiniCursor-visibleRows+1+margin)
 		}
 	}
-	if len(trackLines) == 0 {
+	if m.queueMiniOffset > maxOffset {
+		m.queueMiniOffset = maxOffset
+	}
+
+	var trackLines []string
+	switch {
+	case len(tracks) == 0:
 		trackLines = []string{styles.QueueItemMuted.Render(i18n.T("  Queue is empty"))}
 		if m.emptyQueueHint != "" {
 			trackLines = nil
@@ -5049,21 +5239,65 @@ func (m *Model) queuePanelLines(w, h int) []string {
 				trackLines = append(trackLines, styles.QueueItemMuted.Render("  "+l))
 			}
 		}
+		if len(trackLines) > visibleRows {
+			trackLines = trackLines[:visibleRows]
+		}
+	case !m.touchMode && !m.tvMode:
+		for i, t := range tracks {
+			idx := fmt.Sprintf("%*d. ", indexW, i+1)
+			label := views.TrackLabel(t)
+			if i == m.queueMiniCursor {
+				marker := "│ "
+				if i == playingIdx {
+					marker = "▶ "
+				}
+				line := truncateStr(label, w-2-indexW-2)
+				trackLines = append(trackLines, styles.Selected.Render(idx+marker+line))
+				continue
+			}
+			if i == playingIdx {
+				numStr := styles.ControlActive.Render(idx)
+				line := truncateStr(label, w-2-indexW-2)
+				trackLines = append(trackLines, numStr+styles.ControlActive.Render("▶ "+line))
+			} else {
+				numStr := styles.QueueItemMuted.Render(idx)
+				line := truncateStr(label, w-2-indexW-2)
+				trackLines = append(trackLines, numStr+styles.QueueItem.Render(line))
+			}
+		}
+		trackLines = trackLines[m.queueMiniOffset:]
+		if len(trackLines) > visibleRows {
+			trackLines = trackLines[:visibleRows]
+		}
+	default:
+		end := min(len(tracks), m.queueMiniOffset+visibleRows)
+		for rowOff, i := 0, m.queueMiniOffset; i < end; rowOff, i = rowOff+1, i+1 {
+			t := tracks[i]
+			rowY := originY + 2 + rowOff
+			hovered := m.isHovered("queue:item") && m.mouse.hoverY == rowY
+			m.addZone("queue:item", originX, rowY, w, 1, i)
+
+			idx := fmt.Sprintf(" %*d. ", indexW, i+1)
+			label := views.TrackLabel(t)
+			line := truncateStr(label, max(4, w-4-indexW-2))
+
+			marker := "  "
+			if i == m.queueMiniCursor {
+				marker = "▸ "
+			}
+			if i == playingIdx {
+				marker = "▶ "
+			}
+			text := idx + marker + line
+			if m.touchMode && w >= 12 {
+				text = padRight(ansi.Truncate(text, w-4, "…"), w-4) + " ⋯  "
+				m.addZone("queue:edit", originX+w-4, rowY, 4, 1, i)
+			}
+			trackLines = append(trackLines, styles.TouchRow(text, w, i == m.queueMiniCursor, hovered, i == playingIdx))
+		}
 	}
 
-	// header + sep occupy 2 lines; remaining rows hold track entries.
-	visibleRows := max(0, h-2)
-	// Clamp offset so we never scroll past the end.
-	maxOffset := max(0, len(trackLines)-visibleRows)
-	if m.queueMiniOffset > maxOffset {
-		m.queueMiniOffset = maxOffset
-	}
-	visible := trackLines[m.queueMiniOffset:]
-	if len(visible) > visibleRows {
-		visible = visible[:visibleRows]
-	}
-
-	result := append([]string{headerLabel, sep}, visible...)
+	result := append([]string{headerLabel, sep}, trackLines...)
 	for len(result) < h {
 		result = append(result, "")
 	}
@@ -5130,6 +5364,9 @@ func (m *Model) searchLines(contentW, h int) []string {
 			"  ·  " + accent.Render(i18n.T("Esc")) + muted.Render(esc)
 	}
 
+	if m.tvMode || m.touchMode {
+		footer = ""
+	}
 	result := append([]string{inputLine, sep}, listLines...)
 	result = append(result, footerSep, footer)
 	for len(result) < h {
@@ -5332,6 +5569,13 @@ func (m *Model) statusPlayLines(w int) []string {
 }
 
 // commandLines renders the command palette in the panel area when CMD mode is active.
+func (m *Model) commandLinesAt(w, h, x, y int) []string {
+	if m.touchMode {
+		return m.touchCommands(w, h, x, y)
+	}
+	return m.commandLines(w, h)
+}
+
 func (m *Model) commandLines(_ int, h int) []string {
 	muted := styles.QueueItemMuted
 	accent := styles.KeyName
@@ -5345,7 +5589,7 @@ func (m *Model) commandLines(_ int, h int) []string {
 		nameStyle := styles.QueueItem
 		descStyle := muted
 		if i == m.cmdSuggIdx {
-			cursor = styles.Playing.Render("▶ ")
+			cursor = styles.Playing.Render("│ ")
 			nameStyle = styles.Playing
 			descStyle = styles.QueueItem
 		}
@@ -5373,6 +5617,18 @@ func (m *Model) statusLines(w int) []string {
 
 // statusLinesFull is the status rows as they are when they show.
 func (m *Model) statusLinesFull(w int) []string {
+	if m.touchMode {
+		return nil
+	}
+	if m.tvMode {
+		hint := "OK Menu · ←→ Seek"
+		if m.tvMenuOpen {
+			hint = "↑↓←→ Move · OK Select · Esc Back"
+		} else if m.tvModeQueue || m.mode != modeNormal || m.debugView || (m.activePanel >= 0 && m.panels[m.activePanel] != m.lyricsP) {
+			hint = "↑↓ Move · OK Select · Esc Back"
+		}
+		return []string{styles.QueueItemMuted.Render(truncateStr(i18n.T(hint), w))}
+	}
 	return append(m.statusNavLines(w), m.statusPlayLines(w)...)
 }
 
@@ -5750,6 +6006,9 @@ func (m *Model) handlePlaylistPickerKey(k string) tea.Cmd {
 func (m *Model) pickerWindow() (start, end int) {
 	n := len(m.playlistPickerItems) + 1 // and "new playlist"
 	visible := min(pickerMaxVisible, n)
+	if m.touchMode {
+		visible = min(visible, max(1, m.height-10))
+	}
 	start = max(0, m.playlistPickerCursor-visible/2)
 	end = start + visible
 	if end > n {
@@ -5787,6 +6046,14 @@ func (m *Model) renderPlaylistPickerModal() string {
 		for i := start; i < end; i++ {
 			if i == len(m.playlistPickerItems) {
 				name := i18n.T("+ New playlist…")
+				if m.touchMode || m.tvMode {
+					prefix := "   "
+					if i == m.playlistPickerCursor {
+						prefix = " ▸ "
+					}
+					lines = append(lines, styles.TouchRow(prefix+name, innerW, i == m.playlistPickerCursor, false, false))
+					continue
+				}
 				if i == m.playlistPickerCursor {
 					lines = append(lines, styles.Playing.Render("│ ")+styles.Selected.Render(name))
 				} else {
@@ -5795,6 +6062,14 @@ func (m *Model) renderPlaylistPickerModal() string {
 				continue
 			}
 			name := truncateStr(m.playlistPickerItems[i].Name, innerW-3)
+			if m.touchMode || m.tvMode {
+				prefix := "   "
+				if i == m.playlistPickerCursor {
+					prefix = " ▸ "
+				}
+				lines = append(lines, styles.TouchRow(prefix+name, innerW, i == m.playlistPickerCursor, false, false))
+				continue
+			}
 			if i == m.playlistPickerCursor {
 				lines = append(lines, styles.Playing.Render("│ ")+styles.Selected.Render(name))
 			} else {
@@ -5810,7 +6085,11 @@ func (m *Model) renderPlaylistPickerModal() string {
 	}
 
 	lines = append(lines, sep)
-	lines = append(lines, styles.QueueItemMuted.Render(i18n.T("  ↑↓/jk navigate · ⏎ add · n new · esc cancel")))
+	if m.touchMode || m.tvMode {
+		lines = append(lines, styles.QueueItemMuted.Render(i18n.T("◀ Back · OK Select")))
+	} else {
+		lines = append(lines, styles.QueueItemMuted.Render(i18n.T("  ↑↓/jk navigate · ⏎ add · n new · esc cancel")))
+	}
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

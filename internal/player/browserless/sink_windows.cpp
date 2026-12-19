@@ -16,6 +16,7 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
+#include "../tap/waveout.h"
 
 #include <atomic>
 #include <cmath>
@@ -216,7 +217,7 @@ struct Buf {
 bool waitFree(Buf& b, HWAVEOUT hwo, HANDLE ev, const Session& ses) {
     while (b.queued) {
         if (b.hdr.dwFlags & WHDR_DONE) {
-            waveOutUnprepareHeader(hwo, &b.hdr, sizeof(WAVEHDR));
+            if (utuimp_wave_unprepare(hwo, &b.hdr) != MMSYSERR_NOERROR) return false;
             b.queued = false;
             break;
         }
@@ -237,7 +238,11 @@ bool openSourceReader(const MfApi& mf, const std::shared_ptr<Sink>& sink, const 
     reader->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
 
     Com<IMFMediaType> want;
-    mf.createMediaType(&want);
+    hr = mf.createMediaType(&want);
+    if (FAILED(hr) || !want.p) {
+        reportError(sink, ses, "cannot create audio format", hr);
+        return false;
+    }
     want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
     want->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
     want->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
@@ -316,12 +321,15 @@ void playLoop(const MfApi& mf, const std::shared_ptr<Sink>& sink, const std::sha
             std::string nextURI;
             {
                 std::lock_guard<std::mutex> lk(sink->mu);
-                nextURI = std::move(sink->nextURI);
-                sink->nextURI.clear();
+                if (sink->cur == ses && !ses->cancel) {
+                    nextURI = std::move(sink->nextURI);
+                    sink->nextURI.clear();
+                }
             }
             if (!nextURI.empty()) {
                 Com<IMFSourceReader> nextReader;
                 if (openSourceReader(mf, sink, ses, widen(nextURI.c_str()), nextReader)) {
+                    if (ses->cancel) break;
                     if (reader.p) reader.p->Release();
                     reader.p = nextReader.p;
                     nextReader.p = nullptr;
@@ -436,8 +444,15 @@ void playLoop(const MfApi& mf, const std::shared_ptr<Sink>& sink, const std::sha
         b.hdr.lpData = b.data.data();
         b.hdr.dwBufferLength = static_cast<DWORD>(b.data.size());
         b.hdr.dwFlags = 0;
-        if (waveOutPrepareHeader(hwo, &b.hdr, sizeof(WAVEHDR)) != MMSYSERR_NOERROR ||
-            waveOutWrite(hwo, &b.hdr, sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+        MMRESULT writeResult;
+        {
+            // A skip resets the same device under this lock. Do not submit a
+            // final buffer after the reset has returned.
+            std::lock_guard<std::mutex> lk(ses->mu);
+            if (ses->cancel) break;
+            writeResult = utuimp_wave_write(hwo, &b.hdr);
+        }
+        if (writeResult != MMSYSERR_NOERROR) {
             reportError(sink, ses, "audio output failed", E_FAIL);
             break;
         }
@@ -460,7 +475,7 @@ void playLoop(const MfApi& mf, const std::shared_ptr<Sink>& sink, const std::sha
         }
         waveOutReset(hwo);
         for (auto& b : bufs) {
-            if (b.queued) waveOutUnprepareHeader(hwo, &b.hdr, sizeof(WAVEHDR));
+            utuimp_wave_unprepare(hwo, &b.hdr);
         }
         waveOutClose(hwo);
     }

@@ -128,8 +128,10 @@ type LibraryModel struct {
 	artistIdx    int
 	drillAlbumID string
 
-	width  int
-	height int
+	width      int
+	height     int
+	touchTop   int
+	touchHover bool
 }
 
 func NewLibrary(prov provider.Provider) *LibraryModel {
@@ -262,6 +264,9 @@ func (m *LibraryModel) loadPlaylistTracks(pl provider.Playlist) tea.Cmd {
 func (m *LibraryModel) Update(msg tea.Msg) (*LibraryModel, tea.Cmd) {
 	if cmd, ok := m.updateSaved(msg); ok {
 		return m, cmd
+	}
+	if _, ok := msg.(tea.KeyPressMsg); ok {
+		m.touchHover = false
 	}
 	switch msg := msg.(type) {
 	case libraryTracksLoadedMsg:
@@ -646,7 +651,107 @@ func (m *LibraryModel) View() string {
 	if len(m.list.Items()) == 0 {
 		return header + "\n\n" + centerLine(styles.QueueItemMuted.Render(m.emptyText()), m.width)
 	}
+	if styles.TouchUI {
+		return header + "\n" + m.renderTouchList(&m.list, max(1, m.height-2))
+	}
 	return header + "\n" + m.list.View()
+}
+
+func (m *LibraryModel) touchListStart(itemsLen, cur, visH int) int {
+	maxStart := max(0, itemsLen-visH)
+	if !m.touchHover {
+		margin := min(3, max(0, visH-1))
+		if cur < m.touchTop+margin {
+			m.touchTop = max(0, cur-margin)
+		} else if cur >= m.touchTop+visH-margin {
+			m.touchTop = min(maxStart, cur-visH+1+margin)
+		}
+	}
+	if m.touchTop > maxStart {
+		m.touchTop = maxStart
+	}
+	if m.touchTop < 0 {
+		m.touchTop = 0
+	}
+	return m.touchTop
+}
+
+func (m *LibraryModel) renderTouchList(l *list.Model, visH int) string {
+	items := l.Items()
+	cur := l.Index()
+	start := m.touchListStart(len(items), cur, visH)
+	end := min(len(items), start+visH)
+	w := max(20, m.width)
+	var sb strings.Builder
+	for i := start; i < end; i++ {
+		prefix := "   "
+		if i == cur {
+			prefix = " ▸ "
+		}
+		label := fmt.Sprint(items[i])
+		if di, ok := items[i].(list.DefaultItem); ok {
+			label = di.Title()
+			if d := di.Description(); d != "" {
+				label += "  ·  " + d
+			}
+		}
+		sb.WriteString(styles.TouchRow(prefix+label, w, i == cur, false, false))
+		if i+1 < end {
+			sb.WriteByte('\n')
+		}
+	}
+	return sb.String()
+}
+
+// HoverRow moves selection to the library item at visual line y within View().
+func (m *LibraryModel) HoverRow(y int) {
+	if y < 2 {
+		return
+	}
+	l := &m.list
+	if m.pane == paneTracks {
+		l = &m.drillList
+	}
+	items := l.Items()
+	if len(items) == 0 {
+		return
+	}
+	visH := max(1, m.height-2)
+	start := m.touchListStart(len(items), l.Index(), visH)
+	idx := start + (y - 2)
+	if idx < 0 || idx >= len(items) {
+		return
+	}
+	m.touchHover = true
+	l.Select(idx)
+}
+
+// ClickRow selects or activates the library item at visual line y within View().
+func (m *LibraryModel) ClickRow(y int) bool {
+	if y < 2 {
+		return false
+	}
+	l := &m.list
+	if m.pane == paneTracks {
+		l = &m.drillList
+	}
+	items := l.Items()
+	if len(items) == 0 {
+		return false
+	}
+	visH := max(1, m.height-2)
+	cur := l.Index()
+	start := m.touchListStart(len(items), cur, visH)
+	idx := start + (y - 2)
+	if idx < 0 || idx >= len(items) {
+		return false
+	}
+	if idx == cur {
+		return true
+	}
+	m.touchHover = true
+	l.Select(idx)
+	return styles.TouchUI
 }
 
 func (m *LibraryModel) renderDrillView() string {
@@ -654,7 +759,10 @@ func (m *LibraryModel) renderDrillView() string {
 	if m.drillTitle == "" {
 		name = styles.SidebarActive.Render(i18n.T("Tracks"))
 	}
-	hint := styles.QueueItemMuted.Render(i18n.T("  b/esc back · enter play · tab song next · shift+tab song to end · ctrl+q all next"))
+	hint := ""
+	if !styles.TouchUI {
+		hint = styles.QueueItemMuted.Render(i18n.T("  b/esc back · enter play · tab song next · shift+tab song to end · ctrl+q all next"))
+	}
 	header := name + hint + "\n" + lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(strings.Repeat("─", m.width))
 	if m.drillLoading {
 		what := "Loading tracks…"
@@ -668,6 +776,9 @@ func (m *LibraryModel) renderDrillView() string {
 	}
 	if len(m.drillTracks) == 0 {
 		return header + "\n\n" + centerLine(styles.QueueItemMuted.Render(i18n.T("No tracks found")), m.width)
+	}
+	if styles.TouchUI {
+		return header + "\n" + m.renderTouchList(&m.drillList, max(1, m.height-2))
 	}
 	m.drillList.SetSize(m.width, max(0, m.height-3))
 	return header + "\n" + m.drillList.View()

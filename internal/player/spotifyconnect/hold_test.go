@@ -105,3 +105,30 @@ func TestPauseIgnoresStalePlayingReport(t *testing.T) {
 		t.Error("the stale report showed the song as playing again")
 	}
 }
+
+func TestDisconnectInvalidatesLocalDevice(t *testing.T) {
+	p := &Player{deviceID: "old", ownDevice: true, out: &fakeOut{}, kick: make(chan struct{}, 1)}
+	p.event(Event{Name: "session_disconnected"})
+	if p.deviceID != "" || !p.ownDevice {
+		t.Fatal("must rediscover only the local device")
+	}
+}
+
+func TestPauseDuringSkipDoesNotRestartAudio(t *testing.T) {
+	var mu sync.Mutex
+	playing := true
+	p, out, _ := newHoldPlayer(t, &playing, &mu)
+	p.mu.Lock()
+	p.state.Playing = true
+	p.mu.Unlock()
+	if err := p.Next(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	p.event(Event{Name: "playing"})
+	if got := out.log(); got != "hold,pause,release-paused" {
+		t.Fatal(got)
+	}
+}

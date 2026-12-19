@@ -147,6 +147,16 @@ func TestLoginPKCE(t *testing.T) {
 		if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || !strings.Contains(q.Get("scope"), "user-modify-playback-state") {
 			t.Errorf("consent URL = %s", consent)
 		}
+		// A drive-by callback must not consume the pending sign-in.
+		bad, err := http.Get(q.Get("redirect_uri") + "?code=attacker&state=wrong")
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		_ = bad.Body.Close()
+		if bad.StatusCode != http.StatusBadRequest {
+			t.Errorf("invalid state: HTTP %d", bad.StatusCode)
+		}
 		go func() {
 			resp, err := http.Get(q.Get("redirect_uri") + "?code=the-code&state=" + url.QueryEscape(q.Get("state")))
 			if err == nil {

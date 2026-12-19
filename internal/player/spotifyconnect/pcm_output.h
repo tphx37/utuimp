@@ -8,6 +8,7 @@
 #include <sys/ioctl.h>
 #else
 #include <mmsystem.h>
+#include "../tap/waveout.h"
 #endif
 
 #define UTUIMP_OUT_BUFFERS 6
@@ -48,7 +49,7 @@ static void utuimp_pcmout_destroy(utuimp_pcmout *out) {
 #else
     if (out->wave) {
         waveOutReset(out->wave);
-        for (int i = 0; i < UTUIMP_OUT_BUFFERS; ++i) if (out->prepared[i]) waveOutUnprepareHeader(out->wave, &out->headers[i], sizeof(WAVEHDR));
+        for (int i = 0; i < UTUIMP_OUT_BUFFERS; ++i) if (out->prepared[i]) utuimp_wave_unprepare(out->wave, &out->headers[i]);
         waveOutClose(out->wave);
     }
 #endif
@@ -109,13 +110,16 @@ static int utuimp_pcmout_write(utuimp_pcmout *out, const char *data, int bytes) 
     }
     if (slot < 0) return 0;
     WAVEHDR *header = &out->headers[slot];
-    if (out->prepared[slot]) { waveOutUnprepareHeader(out->wave, header, sizeof(*header)); out->prepared[slot] = 0; }
+    if (out->prepared[slot]) {
+        if (utuimp_wave_unprepare(out->wave, header) != MMSYSERR_NOERROR) return -1;
+        out->prepared[slot] = 0;
+    }
     memcpy(out->buffers[slot], data, (size_t)bytes);
     memset(header, 0, sizeof(*header));
     header->lpData = out->buffers[slot]; header->dwBufferLength = (DWORD)bytes;
-    if (waveOutPrepareHeader(out->wave, header, sizeof(*header)) != MMSYSERR_NOERROR) return -1;
-    out->prepared[slot] = 1;
-    if (waveOutWrite(out->wave, header, sizeof(*header)) != MMSYSERR_NOERROR) return -1;
+    MMRESULT result = utuimp_wave_write(out->wave, header);
+    out->prepared[slot] = (header->dwFlags & WHDR_PREPARED) != 0;
+    if (result != MMSYSERR_NOERROR) return -1;
 #endif
     utuimp_pcm_write(&out->tap, data, (size_t)bytes / 4, 2, 44100, 0);
     return 1;
@@ -146,8 +150,8 @@ static void utuimp_pcmout_flush(utuimp_pcmout *out) {
 #else
     waveOutReset(out->wave);
     for (int i = 0; i < UTUIMP_OUT_BUFFERS; ++i) {
-        if (out->prepared[i]) waveOutUnprepareHeader(out->wave, &out->headers[i], sizeof(WAVEHDR));
-        out->prepared[i] = 0;
+        if (out->prepared[i]) utuimp_wave_unprepare(out->wave, &out->headers[i]);
+        out->prepared[i] = (out->headers[i].dwFlags & WHDR_PREPARED) != 0;
     }
     // waveOutReset resumes a paused device on some drivers.
     if (out->paused) waveOutPause(out->wave);

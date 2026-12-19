@@ -51,7 +51,8 @@ func coverPads(h int) (top, bottom int) {
 // coverDims returns the layout: the left column's width (0 when stacked),
 // the right column's width and the content height between the paddings.
 func (m *Model) coverDims() (leftW, rightW, h int) {
-	full := max(6, m.height-len(m.coverStatusLines()))
+	touchRows := m.touchRows()
+	full := max(6, m.height-len(m.coverStatusLines())-touchRows)
 	top, bottom := coverPads(full)
 	h = max(4, full-top-bottom)
 	if m.width < coverSideBySideMinW {
@@ -68,6 +69,9 @@ func (m *Model) coverDims() (leftW, rightW, h int) {
 // (anything but the home screen: the lyrics, or the song with them hidden).
 func (m *Model) coverPanelFramed() bool {
 	if m.debugView || m.mode == modeSearch || m.mode == modeCommand {
+		return true
+	}
+	if m.tvMode && (m.tvMenuOpen || m.tvModeQueue) && m.activePanel < 0 && m.mode == modeNormal {
 		return true
 	}
 	if m.activePanel < 0 && m.coverPlain {
@@ -132,9 +136,13 @@ func coverPlaceholder(cols, rows int) []string {
 func (m *Model) coverIdleText(w int) []string {
 	muted := styles.QueueItemMuted
 	barW := max(10, w-8)
+	title := i18n.T("Nothing playing")
+	if m.playerState.Loading || m.playerState.Playing {
+		title = i18n.T("Loading track…")
+	}
 	return []string{
 		"",
-		centerStr(muted.Render(i18n.T("Nothing playing")), w),
+		centerStr(muted.Render(title), w),
 		centerStr(muted.Render("—"), w),
 		"",
 		"",
@@ -346,12 +354,25 @@ func (m *Model) coverIdleRight(w, h int) []string {
 	muted := styles.QueueItemMuted
 	accent := styles.KeyName
 	var rows []string
-	if m.engineErr != "" {
+	switch {
+	case m.engineErr != "":
 		wrapped := lipgloss.NewStyle().Width(max(20, w-8)).Render(m.engineErr)
 		for r := range strings.SplitSeq(wrapped, "\n") {
 			rows = append(rows, styles.ErrorStyle.Render(strings.TrimRight(r, " ")))
 		}
-	} else {
+	case m.tvMode:
+		rows = []string{
+			styles.Header.Render(i18n.T("Nothing playing yet")),
+			"",
+			accent.Render("OK / ↑↓") + muted.Render(i18n.T("  open menu")),
+			accent.Render("← / →") + muted.Render(i18n.T("  seek")),
+		}
+	case m.touchMode:
+		rows = []string{
+			styles.Header.Render(i18n.T("Nothing playing yet")),
+			muted.Render(i18n.T("Tap Search or Library to start")),
+		}
+	default:
 		searchHint := "  search"
 		if m.serviceKey == "radio" {
 			searchHint = "  link"
@@ -375,9 +396,9 @@ func (m *Model) coverIdleRight(w, h int) []string {
 	return out
 }
 
-// coverRightLines renders the right column: the lyrics bare, or the open
+// coverRightLinesAt renders the right column: the lyrics bare, or the open
 // panel (the queue when none is) in a frame.
-func (m *Model) coverRightLines(w, h int) []string {
+func (m *Model) coverRightLinesAt(w, h, originX, originY int) []string {
 	if !m.coverPanelFramed() && m.coverPlain {
 		return m.coverSongRight(w, h)
 	}
@@ -398,6 +419,12 @@ func (m *Model) coverRightLines(w, h int) []string {
 		out := make([]string, h)
 		for i := range bandH {
 			if top+i < h {
+				if idx := m.lyricsP.m.CoverHit(i); m.touchMode && idx >= 0 {
+					m.addZone("lyric:line", originX+2, originY+top+i, w-4, 1, idx)
+					if m.isHovered("lyric:line") && m.mouse.hoverY == originY+top+i {
+						lyr[i] = lipgloss.NewStyle().Underline(true).Render(lyr[i])
+					}
+				}
 				out[top+i] = "    " + padRight(lyr[i], w-6)
 			}
 		}
@@ -405,22 +432,37 @@ func (m *Model) coverRightLines(w, h int) []string {
 	}
 	inner := w - 4
 	panelH := max(1, h-2)
+	innerX := originX + 2
+	innerY := originY + 1
 	var lines []string
 	switch {
 	case m.debugView:
 		lines = m.debugLogLines(inner, panelH)
 	case m.mode == modeSearch:
 		lines = m.searchLines(inner, panelH)
+		for i := 2; i < panelH-2; i++ {
+			m.addZone("search:row", innerX, innerY+i, inner, 1, i-2)
+		}
 	case m.mode == modeCommand:
-		lines = m.commandLines(inner, panelH)
+		lines = m.commandLinesAt(inner, panelH, innerX, innerY)
 	case m.activePanel >= 0:
 		p := m.panels[m.activePanel]
 		p.SetSize(inner, panelH)
 		lines = toLines(p.View(), panelH)
+		for i := range panelH {
+			m.addZone("panel:row", innerX, innerY+i, inner, 1, i)
+		}
+		if m.touchMode && p == m.lyricsP && m.lyricsP.m.LanguagePicker() && panelH >= 9 {
+			mid := min(inner, lipgloss.Width(lines[panelH-1])) / 2
+			m.addZone("lang:page", innerX, innerY+panelH-1, mid, 1, -1)
+			m.addZone("lang:page", innerX+mid, innerY+panelH-1, inner-mid, 1, 1)
+		}
+	case m.tvMode && m.tvMenuOpen && !m.tvModeQueue:
+		lines = m.renderTVPanel(inner, panelH, innerX, innerY)
 	default:
-		lines = m.queuePanelLines(inner, panelH)
+		lines = m.queuePanelLinesAt(inner, panelH, innerX, innerY)
 	}
-	focused := m.activePanel >= 0 || m.mode != modeNormal || m.debugView || m.queueMiniCursor >= 0
+	focused := m.activePanel >= 0 || m.mode != modeNormal || m.debugView || m.queueMiniCursor >= 0 || (m.tvMode && m.tvMenuOpen && !m.tvModeQueue)
 	out := []string{boxTop(w, "", focused)}
 	for i := range panelH {
 		out = append(out, boxRow(safeIdx(lines, i), w, focused))
@@ -474,12 +516,13 @@ func (m *Model) coverStatusRows(w, now int) int {
 func (m *Model) renderCoverLayout() string {
 	leftW, rightW, h := m.coverDims()
 	status := m.coverStatusLines()
-	full := max(6, m.height-len(status))
+	touchRows := m.touchRows()
+	full := max(6, m.height-len(status)-touchRows)
 	top, _ := coverPads(full)
 	rows := make([]string, top)
 	if leftW > 0 {
 		left := m.coverLeftLines(leftW, h)
-		right := m.coverRightLines(rightW, h)
+		right := m.coverRightLinesAt(rightW, h, leftW+1, top)
 		m.linesLyricsBack(top, leftW+1, rightW, h)
 		if m.lines != nil {
 			m.lines.coverRow += top // it was noted from the column's own top
@@ -522,7 +565,7 @@ func (m *Model) renderCoverLayout() string {
 			}
 			song = append(header, song[4:]...)
 		}
-		home := m.mode == modeNormal && !m.debugView && !m.coverQueueOpen &&
+		home := m.mode == modeNormal && !m.debugView && !m.coverQueueOpen && !m.tvMode && !m.touchMode &&
 			(m.activePanel < 0 || m.panels[m.activePanel] == m.lyricsP && !m.lyricsP.m.PickerOpen())
 		if home {
 			rows = append(rows, make([]string, max(0, full-len(rows)-len(song)-2))...)
@@ -542,7 +585,23 @@ func (m *Model) renderCoverLayout() string {
 		for _, l := range song {
 			rows = append(rows, " "+l)
 		}
-		rows = append(rows, m.coverRightLines(rightW, h-artRows)...)
+		rightY := len(rows)
+		rightH := max(1, h-artRows)
+		if m.tvMode || m.touchMode {
+			// A short stacked screen gives the open list priority over artwork.
+			if m.coverPanelFramed() && full-rightY < 10 {
+				rows = []string{styles.Header.Render(ansi.Truncate("  "+m.windowTitle(), m.width, "…"))}
+				rightY = len(rows)
+				if m.lines != nil {
+					m.lines.coverWant = false
+				}
+			}
+			rightH = max(1, full-rightY)
+		}
+		rows = append(rows, m.coverRightLinesAt(rightW, rightH, 0, rightY)...)
+		if m.touchMode || m.tvMode {
+			m.linesLyricsBack(rightY, 0, rightW, rightH)
+		}
 	}
 	for len(rows) < full {
 		rows = append(rows, "")
@@ -550,6 +609,12 @@ func (m *Model) renderCoverLayout() string {
 	var sb strings.Builder
 	for _, r := range rows[:full] {
 		sb.WriteString(padRight(r, m.width) + "\n")
+	}
+	if m.touchMode {
+		sb.WriteString(m.renderTouchBar(m.width, full))
+		if len(status) > 0 {
+			sb.WriteByte('\n')
+		}
 	}
 	for i, line := range status {
 		sb.WriteString("  " + padRight(line, m.width-2))
@@ -592,6 +657,8 @@ func (m *Model) openLyricsPanel() tea.Cmd {
 // hidden the song beside the cover.
 func (m *Model) coverHome() tea.Cmd {
 	m.coverQueueOpen = false
+	m.tvModeQueue = false
+	m.tvMenuOpen = false
 	if m.coverPlain {
 		m.activePanel = -1
 		return nil
@@ -627,7 +694,7 @@ func (m *Model) saveLayout() {
 // followLayout brings this tab to the layout in the config, which every
 // tab shares: v or y pressed here or in another tab.
 func (m *Model) followLayout() tea.Cmd {
-	cover, plain := m.cfg.Layout == LayoutCover, m.cfg.CoverHideLyrics
+	cover, plain := m.cfg.Layout == LayoutCover || m.tvMode || m.touchMode, m.cfg.CoverHideLyrics
 	if cover == m.coverView && plain == m.coverPlain {
 		return nil
 	}
@@ -642,9 +709,9 @@ func (m *Model) followLayout() tea.Cmd {
 		return nil
 	}
 	var cmds []tea.Cmd
-	if !m.settingsOpen() {
-		// (Changed in the settings, the settings stay open: the next key
-		// is still theirs.)
+	keepPanel := m.touchMode && m.activePanel >= 0 && m.activePanel != m.lyricsPanelIdx()
+	if !m.settingsOpen() && !keepPanel {
+		// (Changed in the settings or toggling visual lyrics in touch mode: keep the active submenu open.)
 		cmds = append(cmds, m.coverHome())
 	}
 	if t := m.playerState.Track; !wasCover && t != nil && t.ArtworkURL != "" {
@@ -739,5 +806,13 @@ func (m *Model) coverIdleButtons(w int) string {
 	if m.pixButtons() && w >= linesCtlCols {
 		return centerStr(string(linesCtlMark)+strings.Repeat(" ", linesCtlCols-1), w)
 	}
-	return centerStr(styles.QueueItemMuted.Render("↺   ⇄   ▶   ♡"), w)
+	playIcon := "▶"
+	switch {
+	case m.playerState.Loading:
+		frames := [10]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+		playIcon = frames[m.glowStep%10]
+	case m.playerState.Playing:
+		playIcon = "⏸"
+	}
+	return centerStr(styles.QueueItemMuted.Render("↺   ⇄   "+playIcon+"   ♡"), w)
 }

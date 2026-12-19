@@ -21,8 +21,13 @@ func TestPickTerminalPrefersCurrentAndSetsAppID(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin)
-	t.Setenv("UTUIMP_TERMINAL", "")
-	t.Setenv("KITTY_PID", "")
+	// Inherited terminal markers can take precedence over the simulated TERM.
+	for _, key := range []string{
+		"UTUIMP_TERMINAL", "KITTY_PID", "WEZTERM_PANE", "GHOSTTY_RESOURCES_DIR",
+		"ALACRITTY_WINDOW_ID", "KONSOLE_VERSION",
+	} {
+		t.Setenv(key, "")
+	}
 	t.Setenv("TERM", "foot")
 
 	l, _, err := pickTerminal()

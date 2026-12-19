@@ -224,22 +224,30 @@ func (m *SearchModel) ensureCursorVisible() {
 		}
 		return
 	}
-	// Count visual lines from the scroll start through the cursor row (inclusive).
+	// Count visual lines from the scroll start through the cursor row and
+	// 3 rows below it so lookahead items stay visible.
+	end := min(len(m.rows)-1, m.cursor+3)
 	lines := 0
-	for i := m.scroll; i <= m.cursor && i < len(m.rows); i++ {
+	for i := m.scroll; i <= end; i++ {
 		lines += rowLines(m.rows[i])
 	}
-	// Scroll forward until the cursor row fits inside the available height.
+	// Scroll forward until the lookahead fits inside the available height,
+	// without scrolling the cursor row itself off the top.
 	for lines > h && m.scroll < m.cursor {
 		lines -= rowLines(m.rows[m.scroll])
 		m.scroll++
 	}
 	// After any scroll adjustment, if the section header for the topmost
-	// visible item sits just above the viewport AND there is room for it,
-	// pull it in.  This handles the case where cursor == scroll (cursor is
-	// exactly at the top of the viewport but its section header got clipped).
-	if m.scroll > 0 && m.rows[m.scroll-1].header && lines+1 <= h {
-		m.scroll--
+	// visible item sits just above the viewport AND there is room for it
+	// together with the cursor row, pull it in.
+	if m.scroll > 0 && m.rows[m.scroll-1].header {
+		cursorLines := 0
+		for i := m.scroll; i <= m.cursor && i < len(m.rows); i++ {
+			cursorLines += rowLines(m.rows[i])
+		}
+		if cursorLines+1 <= h {
+			m.scroll--
+		}
 	}
 }
 
@@ -433,6 +441,8 @@ func (m *SearchModel) View() string {
 		}
 	}
 
+	cardW := max(20, m.width)
+
 	for i := start; i < len(m.rows) && linesLeft > 0; i++ {
 		row := m.rows[i]
 
@@ -455,9 +465,48 @@ func (m *SearchModel) View() string {
 		}
 
 		sel := i == m.cursor
+		if styles.TouchUI {
+			cur := "   "
+			if sel {
+				cur = " ▸ "
+			}
+			var titleText, descText string
+			switch {
+			case row.track != nil:
+				titleText = row.track.Title
+				descText = fmt.Sprintf(i18n.T("%s — %s"), row.track.Artist, row.track.Album)
+			case row.album != nil:
+				a := row.album
+				parts := []string{a.Artist}
+				if m.artist != nil {
+					parts = nil
+					if len(a.ReleaseDate) >= 4 {
+						parts = append(parts, a.ReleaseDate[:4])
+					}
+				}
+				if a.TrackCount > 0 {
+					parts = append(parts, fmt.Sprintf("%d tracks", a.TrackCount))
+				}
+				titleText = a.Title + i18n.T(" [album]")
+				descText = strings.Join(parts, "  ·  ")
+			case row.artist != nil:
+				titleText = row.artist.Name + i18n.T(" [artist]")
+				descText = i18n.T("albums, singles and EPs")
+			case row.playlist != nil:
+				titleText = row.playlist.Name + i18n.T(" [playlist]")
+				if row.playlist.TrackCount > 0 {
+					descText = fmt.Sprintf("%d tracks", row.playlist.TrackCount)
+				}
+			}
+			sb.WriteString(styles.TouchRow(cur+titleText, cardW, sel, false, false) + "\n")
+			sb.WriteString(itemDesc.Render("    "+descText) + "\n")
+			linesLeft -= 2
+			continue
+		}
+
 		cur := "  "
 		if sel {
-			cur = lipgloss.NewStyle().Foreground(currentAccent).Render(i18n.T("▶ "))
+			cur = lipgloss.NewStyle().Foreground(currentAccent).Render("│ ")
 		}
 		tStyle := itemTitle
 		dStyle := itemDesc
@@ -476,7 +525,6 @@ func (m *SearchModel) View() string {
 			a := row.album
 			parts := []string{a.Artist}
 			if m.artist != nil {
-				// Every album here is the artist's; the year orders them.
 				parts = nil
 				if len(a.ReleaseDate) >= 4 {
 					parts = append(parts, a.ReleaseDate[:4])
@@ -506,6 +554,51 @@ func (m *SearchModel) View() string {
 	}
 
 	return sb.String()
+}
+
+// HoverRow moves selection to the search result item at visual line listRow within View().
+func (m *SearchModel) HoverRow(listRow int) {
+	if listRow < 0 || len(m.rows) == 0 {
+		return
+	}
+	line := 0
+	for i := max(0, m.scroll); i < len(m.rows); i++ {
+		row := m.rows[i]
+		if row.header {
+			line++
+			continue
+		}
+		if listRow >= line && listRow < line+2 {
+			m.cursor = i
+			return
+		}
+		line += 2
+	}
+}
+
+// ClickRow selects the search result item at visual line listRow within View().
+// It returns true if the clicked item was already selected (should activate).
+func (m *SearchModel) ClickRow(listRow int) bool {
+	if listRow < 0 || len(m.rows) == 0 {
+		return false
+	}
+	line := 0
+	for i := max(0, m.scroll); i < len(m.rows); i++ {
+		row := m.rows[i]
+		if row.header {
+			line++
+			continue
+		}
+		if listRow >= line && listRow < line+2 {
+			if m.cursor == i {
+				return true
+			}
+			m.cursor = i
+			return styles.TouchUI
+		}
+		line += 2
+	}
+	return false
 }
 
 // Focus / Focused — kept for backward compatibility (input is managed by the model).

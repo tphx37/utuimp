@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 // ErrPremiumRequired is returned by playback calls on a free account.
@@ -91,7 +94,7 @@ func (c *Client) rateLimited(h http.Header) time.Duration {
 // NewClient returns a client for an authorized user. onToken is called with
 // every refreshed token (to save it).
 func NewClient(clientID string, tok Token, onToken func(Token)) *Client {
-	return &Client{http: &http.Client{Timeout: 20 * time.Second}, base: "https://api.spotify.com/v1",
+	return &Client{http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: httpguard.SameOriginRedirect}, base: "https://api.spotify.com/v1",
 		clientID: clientID, tok: tok, onToken: onToken}
 }
 
@@ -126,6 +129,17 @@ type apiError struct {
 // call performs a request; body (if not nil) is sent as JSON and out (if not
 // nil) receives the decoded response.
 func (c *Client) call(ctx context.Context, method, path string, q url.Values, body, out any) error {
+	u, err := httpguard.ResolveAPI(c.base, path)
+	if err != nil {
+		return err
+	}
+	if len(q) > 0 {
+		parsed, _ := url.Parse(u)
+		values := parsed.Query()
+		maps.Copy(values, q)
+		parsed.RawQuery = values.Encode()
+		u = parsed.String()
+	}
 	refreshed := false
 	for range 4 {
 		if err := c.waitTurn(ctx); err != nil {
@@ -134,13 +148,6 @@ func (c *Client) call(ctx context.Context, method, path string, q url.Values, bo
 		tok, err := c.accessToken(ctx, refreshed)
 		if err != nil {
 			return err
-		}
-		u := path
-		if !strings.HasPrefix(u, "http") {
-			u = c.base + path
-		}
-		if len(q) > 0 {
-			u += "?" + q.Encode()
 		}
 		var rdr io.Reader
 		if body != nil {
@@ -184,7 +191,7 @@ func (c *Client) call(ctx context.Context, method, path string, q url.Values, bo
 			if e.Error.Reason == "PREMIUM_REQUIRED" {
 				return ErrPremiumRequired
 			}
-			if e.Error.Reason == "NO_ACTIVE_DEVICE" {
+			if e.Error.Reason == "NO_ACTIVE_DEVICE" || (resp.StatusCode == http.StatusNotFound && strings.Contains(strings.ToLower(e.Error.Message), "device not found")) {
 				return ErrNoDevice
 			}
 			if resp.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(e.Error.Message), "restriction violated") {

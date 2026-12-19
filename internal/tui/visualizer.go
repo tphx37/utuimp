@@ -527,7 +527,7 @@ func (m *Model) vizOpen() bool { return m.viz != nil && m.viz.open }
 func (m *Model) handleVizKey(k string) tea.Cmd {
 	v := m.viz
 	switch k {
-	case "esc", "V":
+	case "esc", "escape", "V", "v", "q", "backspace":
 		return m.closeVisualizer()
 	case "i":
 		// What the visualizer hears, for when it seems to miss the music.
@@ -1709,8 +1709,16 @@ func fft(a []complex128) {
 	}
 }
 
-func clamp01(x float64) float64 { return math.Max(0, math.Min(1, x)) }
-func sq(x float64) float64      { return x * x }
+func clamp01(x float64) float64 {
+	if x < 0 {
+		return 0
+	}
+	if x > 1 {
+		return 1
+	}
+	return x
+}
+func sq(x float64) float64 { return x * x }
 
 func smooth(a, b, x float64) float64 {
 	t := clamp01((x - a) / (b - a))

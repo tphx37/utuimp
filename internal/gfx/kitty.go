@@ -85,7 +85,6 @@ type Image struct {
 	// corner), stretched over the cells: with a clear margin round a
 	// picture this scales it to any size, not just whole cells (see Place).
 	SrcW, SrcH int
-	n          uint64
 	// Files for the last few frames, whether shared memory or temporary.
 	// One the terminal has not read yet is kept briefly, then removed here.
 	sent []string
@@ -125,14 +124,11 @@ func (im *Image) Frame(mode Mode, rgb []byte, w, h, col, row, cols, rows int) (s
 	fmt.Fprintf(&sb, "\x1b[?2026h\x1b7\x1b[%d;%dH", row+1, col+1)
 	switch mode {
 	case Shm:
-		im.makeFrameRoom()
-		im.n++
-		name := fmt.Sprintf("utuimp-%d-%d-%d", os.Getpid(), im.ID, im.n)
-		path := filepath.Join(shmDir, name)
-		if err := os.WriteFile(path, rgb, 0o600); err != nil {
+		path, err := im.writeFrameIn(shmDir, rgb)
+		if err != nil {
 			return "", err
 		}
-		im.sent = append(im.sent, path)
+		name := filepath.Base(path)
 		// kitty takes the name only with its leading slash.
 		sb.WriteString(apc(ctl+",t=s", base64.StdEncoding.EncodeToString([]byte("/"+name))))
 	case File:
@@ -178,8 +174,14 @@ func (im *Image) makeFrameRoom() {
 // name per frame avoids racing the terminal when it is still reading the
 // previous one.
 func (im *Image) writeFrameFile(rgb []byte) (string, error) {
+	return im.writeFrameIn(os.TempDir(), rgb)
+}
+
+// CreateTemp atomically creates a new private file, including in the shared
+// /dev/shm directory. Never follow a pre-existing link or truncate a file there.
+func (im *Image) writeFrameIn(dir string, rgb []byte) (string, error) {
 	im.makeFrameRoom()
-	f, err := os.CreateTemp(os.TempDir(), fmt.Sprintf("utuimp-%d-%d-", os.Getpid(), im.ID))
+	f, err := os.CreateTemp(dir, fmt.Sprintf("utuimp-%d-%d-", os.Getpid(), im.ID))
 	if err != nil {
 		return "", err
 	}
@@ -303,13 +305,10 @@ func (im *Image) Upload(mode Mode, rgb []byte, w, h int) (seq string, ok bool) {
 		}
 		return apc(fmt.Sprintf("a=t,f=%d,s=%d,v=%d,i=%d,q=2,t=f", format, w, h, im.ID), base64.StdEncoding.EncodeToString([]byte(path))), true
 	}
-	im.makeFrameRoom()
-	im.n++
-	name := fmt.Sprintf("utuimp-%d-%d-%d", os.Getpid(), im.ID, im.n)
-	path := filepath.Join(shmDir, name)
-	if err := os.WriteFile(path, rgb[:w*h*bpp], 0o600); err != nil {
+	path, err := im.writeFrameIn(shmDir, rgb)
+	if err != nil {
 		return "", false
 	}
-	im.sent = append(im.sent, path)
+	name := filepath.Base(path)
 	return apc(fmt.Sprintf("a=t,f=%d,s=%d,v=%d,i=%d,q=2,t=s", format, w, h, im.ID), base64.StdEncoding.EncodeToString([]byte("/"+name))), true
 }

@@ -80,13 +80,36 @@ func (m *Model) nowPlayingBar(contentW, h int) []string {
 	row(2, words(labelArtist, t.Artist), buttons, m.coverVolumeLine(barVolumeW))
 	row(3, words(labelAlbum, album), "", "")
 
+	// Register hit zones for controls and volume in boxed bar mode (panel content starts at x=2, y=1).
+	if leftW < rest {
+		ctlX := 2 + coverW + leftW + 2
+		ctlY := 1 + top + 2
+		if m.pixButtons() {
+			sliceW := linesCtlCols / 4
+			ctlIDs := [4]string{"ctl:repeat", "ctl:shuffle", "ctl:play", "ctl:fav"}
+			for i, id := range ctlIDs {
+				m.addZone(id, ctlX+i*sliceW, ctlY-1, sliceW, 3)
+			}
+		} else {
+			cPad := max(0, (linesCtlCols-23)/2)
+			m.registerControlsTextZones(ctlX+cPad, ctlY)
+		}
+		volX := ctlX + linesCtlCols + 2
+		m.addZone("vol", volX, ctlY, barVolumeW, 1)
+	}
+
 	// The progress line, from the cover to the panel's edge.
 	pos := m.smoothPosition()
 	elapsed, total := views.FormatDuration(pos), views.FormatDuration(t.Duration)
 	elapsedS, _ := m.label(labelTime, elapsed, lipgloss.Width(elapsed), alignLeft)
 	totalS, _ := m.label(labelTime, total, lipgloss.Width(total), alignRight)
 	barW := max(6, rest-lipgloss.Width(elapsed)-lipgloss.Width(total)-4-2) // a little clear of the panel's edge
-	lines[top+5] = padRight(lines[top+5], coverW) + elapsedS + "  " + views.RenderProgressBar(pos, t.Duration, barW) + "  " + totalS
+	barStr := views.RenderProgressBar(pos, t.Duration, barW)
+	if m.isHovered("seek") || m.mouse.dragging == "seek" {
+		barStr = lipgloss.NewStyle().Bold(true).Render(barStr)
+	}
+	lines[top+5] = padRight(lines[top+5], coverW) + elapsedS + "  " + barStr + "  " + totalS
+	m.addZone("seek", 2+coverW+lipgloss.Width(elapsedS)+2, 1+top+5, barW, 1)
 
 	// What the player has to say (an error, a note) on the last row.
 	if st := m.statusLine(contentW); strings.TrimSpace(ansi.Strip(st)) != "" {

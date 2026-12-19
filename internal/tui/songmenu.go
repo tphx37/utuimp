@@ -71,6 +71,15 @@ type songMenuAlbumMsg struct {
 // songMenuTarget is the song the menu is about: the one highlighted in the
 // open list (history, library tracks, main-screen queue), else the playing one.
 func (m *Model) songMenuTarget() *provider.Track {
+	if m.mode == modeSearch {
+		return m.search.SelectedTrack()
+	}
+	if m.touchMode && m.touchBtnActive("feed") {
+		if item := m.feedP.m.SelectedItem(); item != nil && item.Kind == "track" {
+			return &provider.Track{ID: item.ID, Title: item.Title, Artist: item.Subtitle}
+		}
+		return nil
+	}
 	if m.activePanel >= 0 {
 		switch m.panels[m.activePanel] {
 		case m.historyP:
@@ -182,7 +191,7 @@ func (m *Model) songMenuOwnItems() {
 func (m *Model) handleSongMenuKey(k string) tea.Cmd {
 	sm := m.songMenu
 	switch k {
-	case "esc", "i", "q":
+	case "esc", "i", "q", "backspace":
 		m.songMenu = nil
 		return nil
 	case "j", "down", "tab":
@@ -318,6 +327,15 @@ func (m *Model) renderSongMenu() string {
 		lines = append(lines, muted.Render(i18n.T("nothing to show for this song")))
 	default:
 		for i, it := range sm.items {
+			if m.touchMode || m.tvMode {
+				prefix := "   "
+				if i == sm.idx {
+					prefix = " ▸ "
+				}
+				label := truncateStr(it.label, innerW-4)
+				lines = append(lines, styles.TouchRow(prefix+label, innerW, i == sm.idx, false, false))
+				continue
+			}
 			num := styles.KeyName.Render(fmt.Sprintf(i18n.T("%d "), i+1))
 			label := truncateStr(it.label, innerW-4)
 			if i == sm.idx {
@@ -327,7 +345,11 @@ func (m *Model) renderSongMenu() string {
 			}
 		}
 	}
-	lines = append(lines, sep, muted.Render(i18n.T("↑↓ choose · enter open · esc close")))
+	footerHint := i18n.T("↑↓ choose · enter open · esc close")
+	if m.touchMode || m.tvMode {
+		footerHint = i18n.T("◀ Back")
+	}
+	lines = append(lines, sep, muted.Render(footerHint))
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -337,12 +359,33 @@ func (m *Model) renderSongMenu() string {
 		Render(strings.Join(lines, "\n"))
 }
 
+func (m *Model) registerSongMenuZones(box string) {
+	sm := m.songMenu
+	if sm == nil {
+		return
+	}
+	bw, bh := lipgloss.Width(box), lipgloss.Height(box)
+	x := max(0, (m.width-bw)/2)
+	y := max(0, (m.height-bh)/2)
+	// Header: top border(1) + title(1) + artist(1) + sep(1) + optional loading(1)
+	rowY := y + 4
+	if sm.loading {
+		rowY++
+	}
+	for i := range sm.items {
+		m.addZone("songmenu:item", x+1, rowY+i, max(1, bw-2), 1, i)
+	}
+	m.addZone("songmenu:close", x+1, y+bh-2, max(1, bw-2), 1)
+}
+
 // overlay draws box centred over base.
 func (m *Model) overlay(base, box string) string {
-	x := max(0, (m.width-lipgloss.Width(box))/2)
-	y := max(0, (m.height-lipgloss.Height(box))/2)
+	bw, bh := lipgloss.Width(box), lipgloss.Height(box)
+	x := max(0, (m.width-bw)/2)
+	y := max(0, (m.height-bh)/2)
+	m.mouse.overlay = fxRect{x, y, x + bw, y + bh}
 	if m.lines != nil {
-		m.lines.overlayRect = fxRect{x, y, x + lipgloss.Width(box), y + lipgloss.Height(box)}
+		m.lines.overlayRect = m.mouse.overlay
 	}
 	return lipgloss.NewCompositor(
 		lipgloss.NewLayer(base),
@@ -364,6 +407,8 @@ func (m *Model) songMenuBackdrop() string {
 		box = m.renderPlaylistPickerModal()
 	case m.songMenu != nil:
 		box = m.renderSongMenu()
+	case m.touchMoreOpen:
+		box = m.renderTouchMore()
 	}
 	if box == "" {
 		if l.menuShown {

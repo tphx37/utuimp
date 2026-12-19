@@ -169,6 +169,10 @@ func (r fxRect) clip(w, h int) fxRect {
 	return fxRect{max(r.x0, 0), max(r.y0, 0), min(r.x1, w), min(r.y1, h)}
 }
 
+func (r fxRect) contains(x, y int) bool {
+	return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1
+}
+
 func (r fxRect) empty() bool { return r.x1 <= r.x0 || r.y1 <= r.y0 }
 
 // fxPanel is the inside of the first frame (╭ … ╮ down to ╰) whose top is

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tphx37/utuimp/internal/config"
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 // ErrUnauthorized indicates that Apple Music rejected the credentials (HTTP 401/403).
@@ -59,9 +60,25 @@ func NewClientWithHTTP(cfg *config.Config, httpClient *http.Client) *Client {
 			Timeout: 15 * time.Second,
 		}
 	}
+	// Copy the client so the caller's redirect policy is not mutated.
+	protected := *httpClient
+	previous := protected.CheckRedirect
+	protected.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		policy := httpguard.StreamRedirect
+		if len(via) > 0 && (via[0].Header.Get("Authorization") != "" || via[0].Header.Get("X-Apple-Music-User-Token") != "") {
+			policy = httpguard.SameOriginRedirect
+		}
+		if err := policy(req, via); err != nil {
+			return err
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		return nil
+	}
 	return &Client{
 		cfg:        cfg,
-		httpClient: httpClient,
+		httpClient: &protected,
 	}
 }
 

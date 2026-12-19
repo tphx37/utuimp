@@ -33,11 +33,12 @@ type ctlState struct {
 // ctlLook is how the buttons are drawn right now.
 type ctlLook struct {
 	ctlState
-	pop  [4]float64 // each button's spring, about -1..1
-	kick float64
-	spin float64 // the loading ring's turn
-	pal  [3]vcol
-	fg   vcol
+	pop   [4]float64 // each button's spring, about -1..1
+	kick  float64
+	spin  float64 // the loading ring's turn
+	pal   [3]vcol
+	fg    vcol
+	hover int // 0 = none, 1..4 = hovered button (n+1)
 }
 
 // linesCtlState reads the buttons' state off the player.
@@ -136,6 +137,10 @@ func drawControls(buf []byte, w, h int, cell float64, f ctlLook) {
 	// filled parts (a large number for none).
 	button := func(n int, size, solid float64, c vcol, dist func(x, y float64) (line, fill float64)) {
 		cx := (float64(n) + 0.5) * float64(w) / 4
+		if f.hover == n+1 {
+			size *= 1.14
+			c = c.mix(white, 0.35)
+		}
 		r := rad * size * (1 + 0.28*f.pop[n])
 		reach := int(r*1.9) + 3
 		for y := int(cy) - reach; y <= int(cy)+reach; y++ {

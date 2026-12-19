@@ -83,6 +83,18 @@ utuimp checks for a new release on each launch and asks before installing it.
 use `--no-update` to skip the check. package-managed or non-writable installs
 may need to be updated through their package manager instead.
 
+## TV and touch controls
+
+- `utuimp --tv` opens the cover view. Press OK or ↑/↓ for the menu. Use the
+  arrows to move, OK to select and Esc to go back. On the cover screen,
+  ←/→ seek. The menu has separate volume and service controls.
+- `utuimp --touch` adds playback and navigation buttons. Tap **i** for the song
+  menu. **More** includes actions for the current section, translation and
+  lyrics sources. In **Commands**, tap a command to fill the input, add any
+  arguments and tap **OK** to run it. Tap a synced lyric to seek. Tap a track to
+  play it, or tap **⋯** in the queue to move it. **More** includes additional
+  actions and page controls on short screens. ▲/▼ and OK remain available.
+
 ## keys
 
 | key | action |

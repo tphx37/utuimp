@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tphx37/utuimp/internal/player"
+	"github.com/tphx37/utuimp/internal/provider"
 	"github.com/tphx37/utuimp/internal/provider/spotify"
 )
 
@@ -191,5 +193,119 @@ func TestVolumeBurstAndStaleReport(t *testing.T) {
 	mu.Unlock()
 	if st, _ := p.GetState(); st.Volume != 0.35 {
 		t.Errorf("volume = %v after a stale report, want 0.35", st.Volume)
+	}
+}
+
+func TestSetPlayingKeepsLoadingUntilTrackLoaded(t *testing.T) {
+	p := &Player{state: player.State{Loading: true}}
+	if !p.setPlaying(true) {
+		t.Fatal("setPlaying(true) should succeed")
+	}
+	if !p.state.Playing || !p.state.Loading {
+		t.Fatalf("without track metadata: playing=%v loading=%v, want true/true", p.state.Playing, p.state.Loading)
+	}
+	p.state.Track = &provider.Track{ID: "t1", Title: "Song"}
+	if !p.setPlaying(true) {
+		t.Fatal("setPlaying(true) with track should succeed")
+	}
+	if p.state.Loading {
+		t.Fatal("with track metadata: loading should be cleared")
+	}
+}
+
+func TestReconnectSkip(t *testing.T) {
+	for _, reason := range []string{"NO_ACTIVE_DEVICE", "restriction", "missing"} {
+		t.Run(reason, func(t *testing.T) {
+			var targets []string
+			var mu sync.Mutex
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/me/player/devices":
+					if err := json.NewEncoder(w).Encode(map[string]any{"devices": []device{{ID: "phone", Name: "Phone", IsActive: true}, {ID: "new", Name: DeviceName}}}); err != nil {
+						t.Error(err)
+					}
+				case "/me/player/next":
+					id := r.URL.Query().Get("device_id")
+					mu.Lock()
+					targets = append(targets, id)
+					mu.Unlock()
+					if id == "old" {
+						status := http.StatusNotFound
+						body := `{"error":{"reason":"NO_ACTIVE_DEVICE"}}`
+						switch reason {
+						case "restriction":
+							status = http.StatusForbidden
+							body = `{"error":{"message":"Restriction violated"}}`
+						case "missing":
+							body = `{"error":{"message":"Device not found"}}`
+						}
+						w.WriteHeader(status)
+						if _, err := w.Write([]byte(body)); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+					w.WriteHeader(204)
+				default:
+					w.WriteHeader(204)
+				}
+			}))
+			defer srv.Close()
+			c := spotify.NewClient("cid", spotify.Token{AccessToken: "at"}, nil)
+			c.SetBaseURL(srv.URL)
+			p := New(spotify.New(c), nil)
+			defer func() {
+				if err := p.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			p.SetDevice("old")
+			if err := p.Next(); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Join(targets, ",") != "old,new" {
+				t.Fatal(targets)
+			}
+		})
+	}
+}
+
+func TestRejectedPlaybackRestoresOutputAndQueue(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+	c := spotify.NewClient("cid", spotify.Token{AccessToken: "at"}, nil)
+	c.SetBaseURL(srv.URL)
+	p := New(spotify.New(c), nil)
+	defer func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	p.SetDevice("local")
+	out := &fakeOut{}
+	p.SetOutput(out)
+	if err := p.SetQueue([]string{"bad"}); err == nil {
+		t.Fatal("expected error")
+	}
+	st, _ := p.GetState()
+	if st.Loading || st.Playing || st.Error == "" || out.log() != "hold,release-paused" {
+		t.Fatalf("%+v output %s", st, out.log())
+	}
+	p.mu.Lock()
+	if len(p.queue) != 0 {
+		t.Error("rejected queue committed")
+	}
+	p.state.Playing = true
+	p.mu.Unlock()
+	if err := p.Previous(); err == nil {
+		t.Fatal("expected error")
+	}
+	st, _ = p.GetState()
+	if st.Loading || !st.Playing || !strings.HasSuffix(out.log(), "hold,release-play") {
+		t.Fatalf("%+v output %s", st, out.log())
 	}
 }

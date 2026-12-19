@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tphx37/utuimp/internal/httpguard"
 	"github.com/tphx37/utuimp/internal/signin"
 )
 
@@ -122,10 +122,12 @@ func Login(ctx context.Context, clientID string, open func(string) error) (*Toke
 			return
 		}
 		q := r.URL.Query()
+		if q.Get("state") != state {
+			http.Error(w, "sign-in state mismatch", http.StatusBadRequest)
+			return
+		}
 		var res result
 		switch {
-		case q.Get("state") != state:
-			res.err = errors.New("sign-in state mismatch")
 		case q.Get("error") != "":
 			res.err = fmt.Errorf("sign-in refused: %s", q.Get("error"))
 		default:
@@ -141,8 +143,6 @@ func Login(ctx context.Context, clientID string, open func(string) error) (*Toke
 		default:
 		}
 	})}
-	go func() { _ = srv.Serve(ln) }()
-	defer func() { _ = srv.Close() }()
 
 	auth := url.Values{}
 	auth.Set("client_id", clientID)
@@ -153,6 +153,9 @@ func Login(ctx context.Context, clientID string, open func(string) error) (*Toke
 	auth.Set("state", state)
 	auth.Set("scope", strings.Join(scopesFor(clientID), " "))
 	consent = accountsURL + "/authorize?" + auth.Encode()
+	srv.Handler = signin.LocalHostOnly(u.Host, srv.Handler)
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
 	if open != nil {
 		_ = open("http://" + u.Host + "/")
 	}
@@ -194,7 +197,7 @@ func tokenRequest(ctx context.Context, form url.Values) (*Token, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 20 * time.Second, CheckRedirect: httpguard.SameOriginRedirect}).Do(req)
 	if err != nil {
 		return nil, err
 	}

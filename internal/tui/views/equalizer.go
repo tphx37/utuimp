@@ -96,6 +96,9 @@ func (m *EQModel) View() string {
 		Foreground(styles.ColorMuted).
 		Render(i18n.T("←/→ band  ↑/↓ gain  0 reset band  r reset all  e close"))
 
+	if styles.TouchUI {
+		help = styles.QueueItemMuted.Render(i18n.T("Tap a bar to set gain · Tap Hz to reset"))
+	}
 	colW := max(7, (m.width-2)/len(m.bands))
 	barH := m.barHeight()
 
@@ -173,4 +176,26 @@ func formatFreq(f float64) string {
 		return fmt.Sprintf("%.0fk", f/1000)
 	}
 	return fmt.Sprintf("%.0f", f)
+}
+
+func (m *EQModel) TouchGain(x, y int) tea.Cmd {
+	if len(m.bands) == 0 || x < 0 {
+		return nil
+	}
+	col := x / max(7, (m.width-2)/len(m.bands))
+	h := m.barHeight()
+	if col >= len(m.bands) || y < 2 || y > h+4 {
+		return nil
+	}
+	m.cursor = col
+	if y == h+4 {
+		return m.Update(tea.KeyPressMsg{Code: '0', Text: "0"})
+	}
+	if y == 2 {
+		return nil
+	}
+	gain := eqMaxGain - float64(y-3)*(eqMaxGain-eqMinGain)/float64(h)
+	m.bands[col].Gain = math.Round(gain/eqStep) * eqStep
+	bands := append([]player.EQBand(nil), m.bands...)
+	return func() tea.Msg { return EQChangeMsg{Bands: bands} }
 }

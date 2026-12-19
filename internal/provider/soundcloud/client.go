@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 // ErrUnauthorized means the sign-in no longer works.
@@ -31,7 +33,7 @@ type Client struct {
 // NewClient returns a client for a signed-in user. onToken is called with
 // every refreshed token.
 func NewClient(app App, tok Token, onToken func(Token)) *Client {
-	return &Client{http: &http.Client{Timeout: 20 * time.Second}, base: "https://api.soundcloud.com",
+	return &Client{http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: httpguard.StreamRedirect}, base: "https://api.soundcloud.com",
 		app: app, tok: tok, onToken: onToken}
 }
 
@@ -65,7 +67,7 @@ func (c *Client) accessToken(ctx context.Context, force bool) (string, error) {
 func (c *Client) isAPI(u string) bool {
 	pu, err := url.Parse(u)
 	bu, berr := url.Parse(c.base)
-	return err == nil && berr == nil && pu.Host == bu.Host
+	return err == nil && berr == nil && httpguard.SameOrigin(pu, bu)
 }
 
 // do performs an authorized request and returns the response (the caller

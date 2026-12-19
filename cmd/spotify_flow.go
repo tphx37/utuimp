@@ -88,8 +88,9 @@ func startSpotifyEngine(cfg *config.Config, send func(tea.Msg), env *engineEnv, 
 
 	backend := "Spotify · " + me.DisplayName
 	notice := ""
-	switch {
-	case me.Product != "premium":
+	switch me.Product {
+	// Spotify may omit product. Only block accounts known to lack playback.
+	case "free", "open":
 		notice = i18n.T("Spotify Premium is needed to play music in utuimp.")
 	default:
 		bin, err := spotifyconnect.FindLibrespot(cfg.LibrespotPath)
@@ -129,6 +130,8 @@ func startSpotifyEngine(cfg *config.Config, send func(tea.Msg), env *engineEnv, 
 			break
 		}
 		env.addCleanup(ls.Stop)
+		// Keep the pipeline attached even if discovery finishes after startup.
+		plyr.AttachLocal(ls)
 		wctx, wcancel := context.WithTimeout(context.Background(), 25*time.Second)
 		id, err := spotifyconnect.WaitForDevice(wctx, client, ls)
 		wcancel()
@@ -140,10 +143,6 @@ func startSpotifyEngine(cfg *config.Config, send func(tea.Msg), env *engineEnv, 
 			break
 		}
 		plyr.SetDevice(id)
-		if out := ls.Output(); out != nil {
-			plyr.SetOutput(out)
-			plyr.FollowEvents(ls.Events())
-		}
 		backend += " · librespot"
 	}
 	env.mux.Set(idx, plyr)

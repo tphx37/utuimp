@@ -1,5 +1,40 @@
 # Changelog
 
+## 5.0.0
+
+### TV and touch controls
+
+- Added `--tv` for remote controls. The menu includes volume controls and service switching.
+- Added `--touch` with two rows of playback and navigation buttons.
+- Added clickable service tabs, hover and press feedback, and draggable progress and volume bars in touch mode.
+- Added touch controls for playlists, settings, equalizer bands, song and link menus, and save dialogs. Short screens have paged menus, and narrow layouts give open lists more space.
+
+### Spotify Connect and librespot
+
+- Fixed a startup failure that could show “no Spotify device” when Spotify omitted the subscription field. utuimp now starts librespot in that case and keeps the audio output attached if device discovery takes longer than expected.
+- Rediscover the local device after a disconnect or a “device not found” response. Skip restricted devices during startup and retry rejected commands only after checking the device.
+- Send playback commands in sequence. Failed starts and skips now restore the previous playback state and release the audio output immediately. A late playback event can no longer undo a pause during a skip.
+- Show a loading indicator while waiting for the first track’s metadata. Ignore stale playback reports during track changes and report when Spotify fails to confirm playback.
+
+### Interface and performance
+
+- Show a loading status while a service connects.
+- Keep up to three rows of context around the selection when scrolling lists, where space allows.
+- The visualizer now also closes with `v`, `q`, Backspace or a click in TV and touch modes.
+- Sped up word-by-word lyric highlighting, reused unchanged tab and screen content between animation frames, and avoided an extra copy when writing graphics to the terminal.
+
+### Audio and reliability
+
+- Fixed a Linux GStreamer issue that could leave audio silent after repeated skips, seeks or resuming from pause. Improved shutdown while audio buffers are full.
+- Fixed Windows audio buffer handling during seeks, failed writes and shutdown for local files, Apple Music and Spotify.
+- Restore standard error output when the terminal interface exits.
+
+### Security
+
+- Restricted redirects and API links to prevent credentials from reaching unrelated hosts. This covers Spotify, SoundCloud, Apple Music, Yandex Music, YouTube Music and Last.fm.
+- Added host and request-method checks to local sign-in pages and tightened Spotify and SoundCloud OAuth callback validation.
+- Use private, uniquely created temporary files for Kitty graphics and credential backups to avoid following existing symbolic links.
+
 ## 4.0.4
 
 - Small changes to artwork and lyrics behaviour in smaller terminal sizes.

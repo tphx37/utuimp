@@ -284,6 +284,7 @@ func runServices(cfg *config.Config, opts tui.Options, audioBitrateKbps int, ini
 
 	restoreStderr := captureStderr()
 	_, err := prog.Run()
+	restoreStderr()
 	if err != nil {
 		debuglog.Print(fmt.Sprintf("[app] program stopped: %v", err))
 	}

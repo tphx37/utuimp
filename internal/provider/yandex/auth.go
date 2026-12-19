@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 // OAuth app credentials of the Yandex Music client, as used by the
@@ -53,7 +55,7 @@ func oauthPost(ctx context.Context, path string, form url.Values, out any) (*oau
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 20 * time.Second, CheckRedirect: httpguard.SameOriginRedirect}).Do(req)
 	if err != nil {
 		return nil, err
 	}

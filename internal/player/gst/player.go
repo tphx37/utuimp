@@ -1380,9 +1380,15 @@ static int utuimp_raw_push(UtuimpRaw* r, const void* data, int len) {
 // (a skip or a seek: the old song must stop at once). Call it from the
 // thread that pushes.
 static void utuimp_raw_flush(UtuimpRaw* r) {
-    gst_element_send_event(r->src, gst_event_new_flush_start());
-    gst_element_send_event(r->src, gst_event_new_flush_stop(TRUE));
+    // Downstream flush events alone can leave appsrc's streaming task stopped
+    // with GST_FLOW_FLUSHING. READY resets its queue AND restarts that task.
+    GstState state = GST_STATE_NULL, pending = GST_STATE_VOID_PENDING;
+    gst_element_get_state(r->pipeline, &state, &pending, 0);
+    GstState target = pending != GST_STATE_VOID_PENDING ? pending : state;
+    if (target < GST_STATE_PAUSED) target = GST_STATE_PAUSED;
+    gst_element_set_state(r->pipeline, GST_STATE_READY);
     r->next = 0;
+    gst_element_set_state(r->pipeline, target);
 }
 
 static void utuimp_raw_play(UtuimpRaw* r)  { gst_element_set_state(r->pipeline, GST_STATE_PLAYING); }
@@ -1999,11 +2005,13 @@ func (p *Player) drainBus() {
 // librespot is played this way, so that its sound goes through the same
 // pipeline, and the same visualizer tap, as every other service.
 type RawPlayer struct {
-	r      *C.UtuimpRaw
-	flush  atomic.Bool
-	closed atomic.Bool
-	fed    chan struct{}
-	once   sync.Once
+	controlMu sync.Mutex // serializes controls against Close; never held by a blocking push
+	r         *C.UtuimpRaw
+	flush     atomic.Bool
+	closed    atomic.Bool
+	fed       chan struct{}
+	once      sync.Once
+	done      chan struct{}
 
 	// hold drops the stream (at the speed it would play, so its writer
 	// keeps going at its own pace) while a skip or a seek is on its way to
@@ -2022,7 +2030,7 @@ func NewRaw(src io.Reader) (*RawPlayer, error) {
 	if r == nil {
 		return nil, errors.New("gst: cannot build the raw audio pipeline")
 	}
-	p := &RawPlayer{r: r, fed: make(chan struct{})}
+	p := &RawPlayer{r: r, fed: make(chan struct{}), done: make(chan struct{})}
 	go p.feed(src)
 	return p, nil
 }
@@ -2049,7 +2057,11 @@ func (p *RawPlayer) feed(src io.Reader) {
 			n, err := src.Read(buf[have:])
 			have += n
 			if whole := have &^ 3; whole > 0 {
-				chunks <- append([]byte(nil), buf[:whole]...)
+				select {
+				case chunks <- append([]byte(nil), buf[:whole]...):
+				case <-p.done:
+					return
+				}
 				have = copy(buf, buf[whole:have])
 			}
 			if err != nil {
@@ -2058,7 +2070,9 @@ func (p *RawPlayer) feed(src io.Reader) {
 		}
 	}()
 	push := func(c []byte) bool {
-		if p.closed.Load() {
+		p.controlMu.Lock()
+		if p.closed.Load() || p.hold.Load() {
+			p.controlMu.Unlock()
 			return false
 		}
 		if p.flush.Swap(false) {
@@ -2067,14 +2081,18 @@ func (p *RawPlayer) feed(src io.Reader) {
 		if p.resume.Swap(false) {
 			C.utuimp_raw_play(p.r)
 		}
+		p.controlMu.Unlock()
 		return C.utuimp_raw_push(p.r, unsafe.Pointer(&c[0]), C.int(len(c))) == 0
 	}
 	// sound plays c; false when it was dropped (closed, or held).
 	sound := func(c []byte, resting bool) bool {
+		p.controlMu.Lock()
 		if p.closed.Load() {
+			p.controlMu.Unlock()
 			return false
 		}
 		if p.hold.Load() {
+			p.controlMu.Unlock()
 			// Still the old place: drop it as fast as it would play.
 			time.Sleep(time.Duration(len(c)/4) * time.Second / 44100)
 			return false
@@ -2083,6 +2101,7 @@ func (p *RawPlayer) feed(src io.Reader) {
 			d := min(n, int64(len(c)))
 			p.skip.Add(-d)
 			if c = c[d:]; len(c) < 4 {
+				p.controlMu.Unlock()
 				return false
 			}
 			c = c[:len(c)&^3]
@@ -2091,6 +2110,7 @@ func (p *RawPlayer) feed(src io.Reader) {
 			p.flush.Store(false)
 			C.utuimp_raw_restart(p.r)
 		}
+		p.controlMu.Unlock()
 		push(c)
 		return true
 	}
@@ -2102,6 +2122,8 @@ func (p *RawPlayer) feed(src io.Reader) {
 	for {
 		wait.Reset(40 * time.Millisecond)
 		select {
+		case <-p.done:
+			return
 		case c, ok := <-chunks:
 			if !ok {
 				return
@@ -2129,7 +2151,9 @@ func (p *RawPlayer) feed(src io.Reader) {
 					// Closed down: no stream is held open on the sound
 					// server while nothing plays.
 					resting = true
+					p.controlMu.Lock()
 					C.utuimp_raw_stop(p.r)
+					p.controlMu.Unlock()
 				case !push(silence):
 					time.Sleep(20 * time.Millisecond) // paused or flushing: don't spin
 				}
@@ -2147,6 +2171,8 @@ func (p *RawPlayer) feed(src io.Reader) {
 // Play resumes after Pause.
 // While held it does nothing: Release says whether to play.
 func (p *RawPlayer) Play() {
+	p.controlMu.Lock()
+	defer p.controlMu.Unlock()
 	if !p.closed.Load() && !p.hold.Load() {
 		C.utuimp_raw_play(p.r)
 	}
@@ -2154,6 +2180,8 @@ func (p *RawPlayer) Play() {
 
 // Pause stops the sound at once; what has been read stays in hand.
 func (p *RawPlayer) Pause() {
+	p.controlMu.Lock()
+	defer p.controlMu.Unlock()
 	if !p.closed.Load() {
 		p.resume.Store(false)
 		C.utuimp_raw_pause(p.r)
@@ -2169,14 +2197,16 @@ func (p *RawPlayer) Flush() { p.flush.Store(true) }
 // for, but the source goes on with the old place until it gets there.
 // Playing that would be heard as the old song going on, or jumping ahead.
 func (p *RawPlayer) Hold() {
+	p.controlMu.Lock()
+	defer p.controlMu.Unlock()
 	if p.closed.Load() {
 		return
 	}
 	p.resume.Store(false)
 	p.hold.Store(true)
-	C.utuimp_raw_pause(p.r)
-	// From here: a push waiting in the paused pipeline must give up now.
-	C.utuimp_raw_flush(p.r)
+	// NULL releases a blocked appsrc push. Only the feeder resets timestamps;
+	// modifying r->next here would race with utuimp_raw_push.
+	C.utuimp_raw_stop(p.r)
 	p.flush.Store(true)
 }
 
@@ -2184,6 +2214,8 @@ func (p *RawPlayer) Hold() {
 // the new place started) are dropped, and what follows is played, or kept
 // paused when play is false.
 func (p *RawPlayer) Release(play bool, skip int) {
+	p.controlMu.Lock()
+	defer p.controlMu.Unlock()
 	if p.closed.Load() || !p.hold.Load() {
 		return
 	}
@@ -2199,8 +2231,11 @@ func (p *RawPlayer) Holding() bool { return p.hold.Load() }
 // that the read it may be waiting in returns.
 func (p *RawPlayer) Close() {
 	p.once.Do(func() {
+		p.controlMu.Lock()
 		p.closed.Store(true)
+		close(p.done)
 		C.utuimp_raw_stop(p.r)
+		p.controlMu.Unlock()
 		<-p.fed
 		C.utuimp_raw_free(p.r)
 	})

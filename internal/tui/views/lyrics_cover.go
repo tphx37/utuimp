@@ -104,6 +104,13 @@ func (l *LyricsModel) coverBlock(i, w int) []coverRow {
 // width w.
 func (l *LyricsModel) CoverView(w, h int) []string {
 	out := make([]string, h)
+	if cap(l.coverHits) < h {
+		l.coverHits = make([]int, h)
+	}
+	l.coverHits = l.coverHits[:h]
+	for i := range l.coverHits {
+		l.coverHits[i] = -1
+	}
 	if h <= 0 || w <= 0 {
 		return out
 	}
@@ -179,6 +186,7 @@ func (l *LyricsModel) CoverView(w, h int) []string {
 		// 0 at the anchor … 1 at the top edge, measured from the unrounded
 		// anchor so the fade glides while the rows step.
 		fade := min(max((anchorF-float64(row))/(anchorF+1), 0), 1)
+		l.coverHits[row] = p.line
 		out[row] = l.coverStyle(p.coverRow, p.dist, fade, false)
 	}
 	for k, p := range below {
@@ -191,6 +199,7 @@ func (l *LyricsModel) CoverView(w, h int) []string {
 		if q := h - h/4; row >= q {
 			depth = float64(row-q+1) / float64(h-q+1) * 0.6
 		}
+		l.coverHits[row] = p.line
 		out[row] = l.coverStyle(p.coverRow, p.dist, depth, p.dist > 0 || !l.synced)
 	}
 	return out

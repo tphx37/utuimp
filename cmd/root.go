@@ -38,6 +38,8 @@ var musicDir string
 var noDiscord bool
 var newWindow bool
 var useApple bool
+var tvMode bool
+var touchMode bool
 var relogin []string
 
 var rootCmd = &cobra.Command{
@@ -93,6 +95,8 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&noDiscord, "no-discord", false, "disable Discord Rich Presence")
 	rootCmd.Flags().BoolVar(&newWindow, "window", false, "open utuimp in its own terminal window (with the utuimp icon)")
 	rootCmd.PersistentFlags().BoolVar(&useApple, "apple", false, "start on the Apple Music tab")
+	rootCmd.PersistentFlags().BoolVar(&tvMode, "tv", false, "enable 10-foot TV remote D-Pad action-list mode")
+	rootCmd.PersistentFlags().BoolVar(&touchMode, "touch", false, "enable touch/mouse-first navigation bar and controls")
 	rootCmd.PersistentFlags().StringSliceVar(&relogin, "relogin", nil, "sign out and sign in again (switch accounts): --relogin=yandex, --relogin=apple, --relogin=spotify, --relogin=soundcloud, or --relogin for all")
 	rootCmd.PersistentFlags().Lookup("relogin").NoOptDefVal = "all"
 }
@@ -186,7 +190,7 @@ func runTUI(_ *cobra.Command, _ []string) error {
 			fmt.Fprintln(os.Stderr, res.Advice())
 		}
 	}
-	opts := tui.Options{MemProfiling: memProfiling, OpenSettings: openSettings}
+	opts := tui.Options{MemProfiling: memProfiling, OpenSettings: openSettings, TVMode: tvMode, TouchMode: touchMode}
 	firstRun := false
 	// First run: the settings open by themselves, with a greeting.
 	if !cfg.SetupDone && !demo {
@@ -261,7 +265,13 @@ func runTUI(_ *cobra.Command, _ []string) error {
 		dp := demoProvider.Provider{}
 		opts.IconPath = iconPath
 		opts.Backend = "Demo mode · built-in fake tracks, no credentials required"
-		prog := tea.NewProgram(tui.New(cfg, dp, p, opts), programOptions()...)
+		demoApp := tui.NewApp([]*tui.Service{{
+			Name:  "Demo",
+			Key:   "demo",
+			Model: tui.New(cfg, dp, p, opts),
+		}}, 0)
+		prog := tea.NewProgram(demoApp, programOptions()...)
+		demoApp.SetSend(prog.Send)
 		restoreStderr := captureStderr()
 		_, err = prog.Run()
 		restoreStderr()

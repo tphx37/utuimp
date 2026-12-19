@@ -58,6 +58,12 @@ type App struct {
 	// introDone: a tab has started, and with it the start screen; later
 	// tabs open without one.
 	introDone bool
+
+	hoverTab int
+	tabRects []hitZone
+	// Animation ticks update pixel layers independently of the tab bar.
+	tabCache                     string
+	composedBody, composedScreen string
 }
 
 // sessionMsg tags a message with the service it belongs to.
@@ -68,7 +74,7 @@ type sessionMsg struct {
 
 // NewApp builds the tabbed app; active is the initially shown service.
 func NewApp(services []*Service, active int) *App {
-	a := &App{services: services, active: min(max(active, 0), len(services)-1)}
+	a := &App{services: services, active: min(max(active, 0), len(services)-1), hoverTab: -1}
 	for i, s := range services {
 		if s.Model != nil {
 			s.Model.background = i != a.active
@@ -80,7 +86,9 @@ func NewApp(services []*Service, active int) *App {
 }
 
 // SetSend gives the app the program's Send (call after tea.NewProgram).
-func (a *App) SetSend(send func(tea.Msg)) { a.send = send }
+func (a *App) SetSend(send func(tea.Msg)) {
+	a.send = send
+}
 
 // Sender returns a func that delivers messages to service idx from outside
 // the program (engine goroutines).
@@ -197,6 +205,15 @@ func (a *App) switchTo(idx int) tea.Cmd {
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	event := msg
+	if s, ok := msg.(sessionMsg); ok {
+		event = s.msg
+	}
+	switch event.(type) {
+	case linesTickMsg, lyricsTickMsg, fxTickMsg, vizTickMsg, glowTickMsg:
+	default:
+		a.tabCache = ""
+	}
 	if framesLog != nil {
 		began := time.Now()
 		defer func() {
@@ -217,11 +234,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if r, ok := m.msg.(linkRouteMsg); ok {
 			return a, a.routeLink(m.idx, r)
 		}
+		if tv, ok := m.msg.(tvNextServiceMsg); ok {
+			return a, a.cycleService(tv.delta)
+		}
 		cmd := a.forward(m.idx, m.msg)
 		if v, ok := m.msg.(saveVolumeMsg); ok {
 			return a, tea.Batch(cmd, a.shareVolume(m.idx, v))
 		}
 		return a, cmd
+	case tvNextServiceMsg:
+		return a, a.cycleService(m.delta)
 	case tea.WindowSizeMsg:
 		a.width, a.height = m.Width, m.Height
 		inner := tea.WindowSizeMsg{Width: m.Width, Height: a.bodyHeight()}
@@ -252,8 +274,85 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil
 		}
+	case tea.MouseMotionMsg:
+		if a.pointerEnabled() && a.width > 0 && !a.fullscreenViz() {
+			if m.Y == 0 {
+				a.hoverTab = a.tabAt(m.X)
+				return a, nil
+			}
+			a.hoverTab = -1
+			m.Y--
+		}
+		return a, a.forward(a.active, m)
+	case tea.MouseClickMsg:
+		if a.pointerEnabled() && a.width > 0 && !a.fullscreenViz() {
+			if m.Y == 0 && m.Button == tea.MouseLeft {
+				if idx := a.tabAt(m.X); idx >= 0 {
+					return a, a.switchTo(idx)
+				}
+				return a, nil
+			}
+			if m.Y > 0 {
+				m.Y--
+			}
+		}
+		return a, a.forward(a.active, m)
+	case tea.MouseReleaseMsg:
+		if a.pointerEnabled() && a.width > 0 && !a.fullscreenViz() && m.Y > 0 {
+			m.Y--
+		}
+		return a, a.forward(a.active, m)
+	case tea.MouseWheelMsg:
+		if a.width > 0 && !a.fullscreenViz() && m.Y > 0 {
+			m.Y--
+		}
+		return a, a.forward(a.active, m)
 	}
 	return a, a.forward(a.active, msg)
+}
+
+func (a *App) pointerEnabled() bool {
+	if m := a.services[a.active].Model; m != nil {
+		return m.touchMode || m.tvMode
+	}
+	return false
+}
+
+func (a *App) fullscreenViz() bool {
+	if m := a.services[a.active].Model; m != nil {
+		return m.vizOpen() && !m.viz.over
+	}
+	return false
+}
+
+func (a *App) tabAt(x int) int {
+	for _, r := range a.tabRects {
+		if x >= r.x && x < r.x+r.w {
+			return r.data
+		}
+	}
+	return -1
+}
+
+func (a *App) cycleService(delta int) tea.Cmd {
+	var vis []int
+	for i, s := range a.services {
+		if !s.Hidden || i == a.active {
+			vis = append(vis, i)
+		}
+	}
+	if len(vis) <= 1 {
+		return nil
+	}
+	pos := 0
+	for k, idx := range vis {
+		if idx == a.active {
+			pos = k
+			break
+		}
+	}
+	next := (pos + delta + len(vis)) % len(vis)
+	return a.switchTo(vis[next])
 }
 
 // routeLink opens a link in the tab of its service.
@@ -283,6 +382,8 @@ func (a *App) shareVolume(from int, v saveVolumeMsg) tea.Cmd {
 // tabBar renders the service tabs.
 func (a *App) tabBar() string {
 	var parts []string
+	a.tabRects = a.tabRects[:0]
+	x := 1 // leading space
 	for i, s := range a.services {
 		if s.Hidden && i != a.active {
 			continue
@@ -299,10 +400,17 @@ func (a *App) tabBar() string {
 			label += "  "
 		}
 		st := lipgloss.NewStyle().Foreground(styles.ColorMuted)
-		if i == a.active {
+		switch i {
+		case a.active:
 			st = lipgloss.NewStyle().Bold(true).Reverse(true).Foreground(styles.ColorBorderFocus)
+		case a.hoverTab:
+			st = lipgloss.NewStyle().Bold(true).Foreground(styles.ColorFg).Underline(true)
 		}
-		parts = append(parts, st.Render(label))
+		rendered := st.Render(label)
+		w := lipgloss.Width(rendered)
+		a.tabRects = append(a.tabRects, hitZone{id: "tab", x: x, y: 0, w: w, h: 1, data: i})
+		x += w + 1
+		parts = append(parts, rendered)
 	}
 	bar := " " + strings.Join(parts, " ")
 	hint := ""
@@ -340,10 +448,18 @@ func (a *App) View() tea.View {
 		// without them it jumped up a row before the picture covered it.
 		return inner
 	}
-	v := tea.NewView(a.tabBar() + "\n" + inner.Content)
+	if a.tabCache == "" || a.composedBody != inner.Content {
+		if a.tabCache == "" {
+			a.tabCache = a.tabBar()
+		}
+		a.composedBody = inner.Content
+		a.composedScreen = a.tabCache + "\n" + inner.Content
+	}
+	v := tea.NewView(a.composedScreen)
 	v.AltScreen = true
 	v.WindowTitle = inner.WindowTitle
 	v.MouseMode = inner.MouseMode
+	v.ReportFocus = inner.ReportFocus
 	v.BackgroundColor = inner.BackgroundColor
 	return v
 }

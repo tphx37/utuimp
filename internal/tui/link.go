@@ -367,13 +367,17 @@ func (m *Model) renderLinkOffer() string {
 			num := styles.KeyName.Render(fmt.Sprintf("%d ", i+1))
 			label := truncateStr(it.label, innerW-4)
 			if i == lo.idx {
-				lines = append(lines, styles.Playing.Render("▸ ")+num+styles.Selected.Render(label))
+				lines = append(lines, styles.Playing.Render("│ ")+num+styles.Selected.Render(label))
 			} else {
 				lines = append(lines, "  "+num+styles.QueueItem.Render(label))
 			}
 		}
 	}
-	lines = append(lines, sep, muted.Render(i18n.T("↑↓ choose · enter do · esc close")))
+	hint := i18n.T("↑↓ choose · enter do · esc close")
+	if m.touchMode {
+		hint = "← " + i18n.T("Back")
+	}
+	lines = append(lines, sep, muted.Render(hint))
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

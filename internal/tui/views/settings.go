@@ -39,14 +39,15 @@ type settingsRow struct {
 // SettingsModel is the settings panel: every setting in one list, grouped
 // under section titles, changed in place.
 type SettingsModel struct {
-	cfg      *config.Config
-	sections []settings.Section
-	rows     []settingsRow
-	cursor   int // index into rows, always on an item
-	top      int
-	width    int
-	height   int
-	note     string // why the last change was refused
+	visibleEnd int
+	cfg        *config.Config
+	sections   []settings.Section
+	rows       []settingsRow
+	cursor     int // index into rows, always on an item
+	top        int
+	width      int
+	height     int
+	note       string // why the last change was refused
 	// Values replaces what an item shows as its value (by key), for state
 	// that isn't in the config: a sign-in under way.
 	Values map[string]string
@@ -54,6 +55,7 @@ type SettingsModel struct {
 	Welcome bool
 	// Pending is set once something that needs a restart was changed.
 	Pending bool
+	hover   bool
 }
 
 func NewSettings(cfg *config.Config) *SettingsModel {
@@ -184,6 +186,7 @@ func (m *SettingsModel) step(d int) tea.Cmd {
 }
 
 func (m *SettingsModel) Update(msg tea.KeyPressMsg) tea.Cmd {
+	m.hover = false
 	m.note = ""
 	switch msg.String() {
 	case "up", "k":
@@ -212,6 +215,42 @@ func (m *SettingsModel) Update(msg tea.KeyPressMsg) tea.Cmd {
 			return func() tea.Msg { return SettingsRestartMsg{} }
 		}
 	}
+	return nil
+}
+
+// HoverRow moves selection to the settings item at visual line y within View().
+func (m *SettingsModel) HoverRow(y int) {
+	head := 2
+	if m.Welcome && m.cfg != nil {
+		w := max(20, min(m.width, 76))
+		head += len(wrapText(i18n.T("Welcome to utuimp. Turn on the services you use and set things up here; esc closes this, and , opens it again any time."), w-2))
+	}
+	idx := m.top + (y - head)
+	if y < head || (m.visibleEnd > 0 && idx >= m.visibleEnd) || idx < 0 || idx >= len(m.rows) || m.rows[idx].item == nil {
+		return
+	}
+	m.hover = true
+	m.cursor = idx
+}
+
+// ClickRow selects or activates the settings row at visual line y within View().
+func (m *SettingsModel) ClickRow(y int) tea.Cmd {
+	head := 2
+	if m.Welcome && m.cfg != nil {
+		w := max(20, min(m.width, 76))
+		head += len(wrapText(i18n.T("Welcome to utuimp. Turn on the services you use and set things up here; esc closes this, and , opens it again any time."), w-2))
+	}
+	idx := m.top + (y - head)
+	if y < head || (m.visibleEnd > 0 && idx >= m.visibleEnd) || idx < 0 || idx >= len(m.rows) {
+		return nil
+	}
+	if m.rows[idx].item == nil {
+		return nil
+	}
+	if m.cursor == idx {
+		return m.step(1)
+	}
+	m.cursor = idx
 	return nil
 }
 
@@ -312,13 +351,17 @@ func (m *SettingsModel) View() string {
 	}
 
 	listH := max(3, m.height-head-len(foot)-1)
-	if m.cursor < m.top+1 {
-		m.top = max(0, m.cursor-1) // keep the section title in sight
+	margin := min(3, max(0, listH-1))
+	if !m.hover {
+		if m.cursor < m.top+margin {
+			m.top = max(0, m.cursor-margin)
+		}
+		if m.cursor >= m.top+listH-margin {
+			m.top = min(max(0, len(m.rows)-listH), m.cursor-listH+1+margin)
+		}
 	}
-	if m.cursor >= m.top+listH {
-		m.top = m.cursor - listH + 1
-	}
-	for i := m.top; i < len(m.rows) && i < m.top+listH; i++ {
+	m.visibleEnd = min(len(m.rows), m.top+listH)
+	for i := m.top; i < m.visibleEnd; i++ {
 		r := m.rows[i]
 		if r.item == nil {
 			sb.WriteString(" " + accent.Render(i18n.T(r.header)) + "\n")
@@ -326,8 +369,16 @@ func (m *SettingsModel) View() string {
 		}
 		title, val := i18n.T(r.item.Title), m.value(r.item)
 		gap := max(2, w-4-lipgloss.Width(title)-lipgloss.Width(val))
+		if styles.TouchUI {
+			prefix := "   "
+			if i == m.cursor {
+				prefix = " ▸ "
+			}
+			sb.WriteString(styles.TouchRow(prefix+title+strings.Repeat(" ", gap)+val, w, i == m.cursor, false, false) + "\n")
+			continue
+		}
 		if i == m.cursor {
-			sb.WriteString(sel.Render(" › "+title) + strings.Repeat(" ", gap) + sel.Render(val) + "\n")
+			sb.WriteString(sel.Render(" │ "+title) + strings.Repeat(" ", gap) + sel.Render(val) + "\n")
 		} else {
 			sb.WriteString(normal.Render("   "+title) + strings.Repeat(" ", gap) + muted.Render(val) + "\n")
 		}

@@ -95,12 +95,19 @@ func (m *Model) renderPrompt() string {
 		r := []rune(text)
 		text = string(r[1:])
 	}
+	promptFooter := i18n.T("⏎ save · esc cancel")
+	if m.touchMode || m.tvMode {
+		promptFooter = i18n.T("◀ Back · OK Save")
+		if m.touchMode {
+			promptFooter = padRight("← "+i18n.T("Back"), innerW/2) + "  " + styles.Header.Render(i18n.T("Save"))
+		}
+	}
 	lines := []string{
 		styles.NowPlayingTitlePlaying.Render(truncateStr(p.title, innerW)),
 		muted.Render(strings.Repeat("─", innerW)),
 		styles.Header.Render(text) + styles.KeyName.Render("█"),
 		muted.Render(strings.Repeat("─", innerW)),
-		muted.Render(i18n.T("⏎ save · esc cancel")),
+		muted.Render(promptFooter),
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

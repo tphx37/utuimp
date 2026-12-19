@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tphx37/utuimp/internal/httpguard"
 	"github.com/tphx37/utuimp/internal/provider/ytdlp"
 )
 
@@ -34,7 +35,7 @@ func newMusicAccount(path string) *musicAccount {
 	if !strings.ContainsAny(path, `/\`) && !strings.HasSuffix(strings.ToLower(path), ".txt") {
 		return nil
 	}
-	return &musicAccount{path: path, client: &http.Client{Timeout: 20 * time.Second}, endpoint: "https://music.youtube.com/youtubei/v1/browse"}
+	return &musicAccount{path: path, client: &http.Client{Timeout: 20 * time.Second, CheckRedirect: httpguard.SameOriginRedirect}, endpoint: "https://music.youtube.com/youtubei/v1/browse"}
 }
 func (a *musicAccount) cookies() (string, string, error) {
 	f, err := os.Open(a.path)

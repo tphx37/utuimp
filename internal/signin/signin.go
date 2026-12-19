@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -93,7 +94,7 @@ func ServeWaiting(p Page) (url string, finish func(error), err error) {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(st)
 	})
-	srv := &http.Server{Handler: serve, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: LocalHostOnly(ln.Addr().String(), serve), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	finish = func(e error) {
 		once.Do(func() {
@@ -110,4 +111,21 @@ func ServeWaiting(p Page) (url string, finish func(error), err error) {
 		})
 	}
 	return "http://" + ln.Addr().String() + "/", finish, nil
+}
+
+// LocalHostOnly prevents DNS rebinding from exposing local sign-in pages and
+// their device codes or OAuth state under an attacker-controlled origin.
+func LocalHostOnly(host string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(r.Host, host) {
+			http.Error(w, "invalid host", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

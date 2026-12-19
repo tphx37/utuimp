@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 const (
@@ -119,7 +121,8 @@ func probe(url, devToken, userToken string) (probeResult, string) {
 		req.Header.Set("Music-User-Token", userToken)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{CheckRedirect: httpguard.SameOriginRedirect}
+	resp, err := client.Do(req)
 	if err != nil {
 		return probeInconclusive, ""
 	}

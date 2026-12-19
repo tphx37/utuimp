@@ -311,7 +311,7 @@ func WaitForDevice(ctx context.Context, c *spotify.Client, l *Librespot) (string
 		}
 		if err := c.Do(ctx, http.MethodGet, "/me/player/devices", nil, nil, &res); err == nil {
 			for _, d := range res.Devices {
-				if d.Name == DeviceName && d.ID != "" {
+				if d.Name == DeviceName && d.ID != "" && !d.IsRestricted {
 					return d.ID, nil
 				}
 			}
@@ -321,7 +321,7 @@ func WaitForDevice(ctx context.Context, c *spotify.Client, l *Librespot) (string
 		}
 		select {
 		case <-ctx.Done():
-			return "", errors.New("the utuimp Spotify device did not appear")
+			return "", fmt.Errorf("the utuimp Spotify device did not appear: %w", ctx.Err())
 		case <-tick.C:
 		}
 	}

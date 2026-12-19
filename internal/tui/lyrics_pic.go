@@ -283,15 +283,17 @@ func (it *lyricItem) paint(dst []byte, dw, dh, dy, y0, h int) {
 					continue
 				}
 			}
-			for px := range row.w {
-				m := row.mask[py*row.w+px]
-				if m == 0 || px >= dw {
+			mask := row.mask[py*row.w : py*row.w+width]
+			pixels := dst[Y*dw*4 : (Y*dw+width)*4]
+			for px, m := range mask {
+				if m == 0 {
 					continue
 				}
 				col := columns[px]
-				i := (Y*dw + px) * 4
-				dst[i], dst[i+1], dst[i+2] = col.r, col.g, col.b
-				dst[i+3] = byte(255 * clamp01(col.alpha*ef*float64(m)/255))
+				i := px * 4
+				_ = pixels[i+3]
+				pixels[i], pixels[i+1], pixels[i+2] = col.r, col.g, col.b
+				pixels[i+3] = byte(255 * clamp01(col.alpha*ef*float64(m)/255))
 			}
 		}
 	}

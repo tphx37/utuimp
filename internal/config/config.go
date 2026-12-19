@@ -507,8 +507,14 @@ func (c *Config) save(path string) error {
 	// config itself saved, so it isn't reported.
 	if creds := credentialsJSON(data); creds != nil {
 		cp := credentialsPath(path)
-		if err := os.WriteFile(cp+".tmp", creds, 0o600); err == nil {
-			_ = os.Rename(cp+".tmp", cp)
+		if f, err := os.CreateTemp(dir, ".credentials-*.tmp"); err == nil {
+			name := f.Name()
+			_, writeErr := f.Write(creds)
+			closeErr := f.Close()
+			if writeErr == nil && closeErr == nil {
+				_ = os.Rename(name, cp)
+			}
+			_ = os.Remove(name)
 		}
 	}
 	return nil

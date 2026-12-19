@@ -48,7 +48,38 @@ var (
 	// ArtworkActive is true while ProgressGradStops hold the current
 	// cover's colours (set by ApplyArtworkPalette).
 	ArtworkActive bool
+
+	// TouchUI is true when running in --touch or --tv mode so list views use
+	// the unified clean clickable-row presentation without affecting normal mode.
+	TouchUI bool
 )
+
+// TouchRow renders a single list row in the unified TV/Touch style (matching
+// TV Remote Actions): plain foreground by default (no background tint),
+// bold+underline on hover, active accent when playing, and solid ColorBorderFocus
+// bar when selected.
+func TouchRow(text string, _ int, selected, hovered, playing bool) string {
+	switch {
+	case selected:
+		return lipgloss.NewStyle().
+			Bold(true).
+			Foreground(ColorBorderFocus).
+			Render(text)
+	case hovered:
+		return lipgloss.NewStyle().
+			Bold(true).
+			Foreground(ColorFg).
+			Underline(true).
+			Render(text)
+	case playing:
+		return lipgloss.NewStyle().
+			Bold(true).
+			Foreground(ColorActive).
+			Render(text)
+	default:
+		return lipgloss.NewStyle().Foreground(ColorFg).Render(text)
+	}
+}
 
 var (
 	TitleBar = lipgloss.NewStyle().

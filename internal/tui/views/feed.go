@@ -37,6 +37,7 @@ type FeedModel struct {
 	scroll int
 	width  int
 	height int
+	hover  bool
 }
 
 func NewFeed() *FeedModel { return &FeedModel{} }
@@ -44,6 +45,11 @@ func NewFeed() *FeedModel { return &FeedModel{} }
 // NeedsLoad reports whether a fetch should be triggered (first open or after error).
 func (f *FeedModel) NeedsLoad() bool {
 	return f.state == feedStateEmpty || f.state == feedStateError
+}
+
+// Loading reports whether a feed fetch is currently in progress.
+func (f *FeedModel) Loading() bool {
+	return f.state == feedStateLoading
 }
 
 func (f *FeedModel) SetLoading() {
@@ -101,35 +107,43 @@ func (f *FeedModel) advance(from, dir int) int {
 
 func (f *FeedModel) SetSize(w, h int) { f.width = w; f.height = h }
 
+func (f *FeedModel) ensureVisible() {
+	visible := max(f.height-2, 1)
+	margin := min(3, max(0, visible-1))
+	if f.cursor < f.scroll {
+		f.scroll = f.cursor
+	} else if f.cursor >= f.scroll+visible-margin {
+		f.scroll = min(max(0, len(f.rows)-visible), f.cursor-visible+1+margin)
+	}
+	if f.scroll < 0 {
+		f.scroll = 0
+	}
+}
+
 func (f *FeedModel) Update(msg tea.KeyPressMsg) tea.Cmd {
 	if f.state != feedStateLoaded {
 		return nil
 	}
+	f.hover = false
 	switch msg.String() {
 	case "j", "down":
 		next := f.advance(f.cursor, 1)
 		if next != f.cursor {
 			f.cursor = next
-			if f.cursor >= f.scroll+f.height-2 {
-				f.scroll = f.cursor - f.height + 3
-			}
+			f.ensureVisible()
 		}
 	case "k", "up":
 		prev := f.advance(f.cursor, -1)
 		if prev != f.cursor {
 			f.cursor = prev
-			if f.cursor < f.scroll {
-				f.scroll = f.cursor
-			}
+			f.ensureVisible()
 		}
 	case "g":
 		f.cursor = f.advance(-1, 1)
 		f.scroll = 0
 	case "G":
 		f.cursor = f.advance(len(f.rows), -1)
-		if s := f.cursor - f.height + 3; s > 0 {
-			f.scroll = s
-		}
+		f.ensureVisible()
 	}
 	return nil
 }
@@ -158,11 +172,15 @@ func (f *FeedModel) View() string {
 	sb.WriteString(hdr.Render(i18n.T("Feed")) + "\n")
 	sb.WriteString(sep + "\n")
 
+	if !f.hover {
+		f.ensureVisible()
+	}
 	visible := max(f.height-2, 1)
 	if f.scroll < 0 {
 		f.scroll = 0
 	}
 	end := min(f.scroll+visible, len(f.rows))
+	cardW := max(20, f.width)
 	for i := f.scroll; i < end; i++ {
 		row := f.rows[i]
 		if row.header {
@@ -173,11 +191,20 @@ func (f *FeedModel) View() string {
 			}
 			continue
 		}
+		if styles.TouchUI {
+			prefix := "   "
+			if i == f.cursor {
+				prefix = " ▸ "
+			}
+			rowText := prefix + row.item.Title + "  " + row.item.Subtitle + fmt.Sprintf(i18n.T(" [%s]"), row.item.Kind)
+			sb.WriteString(styles.TouchRow(rowText, cardW, i == f.cursor, false, false) + "\n")
+			continue
+		}
 		cursor := "  "
 		titleSt := itemStyle
 		subSt := muted
 		if i == f.cursor {
-			cursor = sel.Render(i18n.T("▶ "))
+			cursor = sel.Render("│ ")
 			titleSt = sel
 			subSt = sel
 		}
@@ -186,4 +213,34 @@ func (f *FeedModel) View() string {
 			"  " + subSt.Render(row.item.Subtitle) + kindTag + "\n")
 	}
 	return sb.String()
+}
+
+// HoverRow moves selection to the feed item at visual line y within View().
+func (f *FeedModel) HoverRow(y int) {
+	if f.state != feedStateLoaded || y < 2 {
+		return
+	}
+	idx := f.scroll + (y - 2)
+	if idx < 0 || idx >= len(f.rows) || f.rows[idx].item == nil {
+		return
+	}
+	f.hover = true
+	f.cursor = idx
+}
+
+// ClickRow selects the feed item at visual line y within View().
+// It returns true if the clicked item was already selected (should activate).
+func (f *FeedModel) ClickRow(y int) bool {
+	if f.state != feedStateLoaded || y < 2 {
+		return false
+	}
+	idx := f.scroll + (y - 2)
+	if idx < 0 || idx >= len(f.rows) || f.rows[idx].item == nil {
+		return false
+	}
+	if f.cursor == idx {
+		return true
+	}
+	f.cursor = idx
+	return styles.TouchUI
 }

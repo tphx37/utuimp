@@ -160,3 +160,39 @@ func TestRawPlayerPacesItsSource(t *testing.T) {
 		t.Errorf("played after a paused release, the stream is taken at %.2f of real time, want 1", speed)
 	}
 }
+
+// A skip can arrive while appsrc's bounded queue is full. Every release must
+// restart its streaming task, including release-paused followed by Play.
+func TestRawPlayerRepeatedSkipResumes(t *testing.T) {
+	t.Setenv("UTUIMP_NULL_AUDIO", "1")
+	r, w := io.Pipe()
+	src := &fakeLibrespot{w: w}
+	go src.run()
+	p, err := NewRaw(r)
+	if err != nil {
+		_ = r.Close()
+		_ = w.Close()
+		t.Skipf("no raw pipeline: %v", err)
+	}
+	defer func() { _ = w.Close(); _ = r.Close(); p.Close() }()
+	for i := range 20 {
+		time.Sleep(60 * time.Millisecond)
+		p.Hold()
+		time.Sleep(10 * time.Millisecond)
+		p.Release(i%2 == 0, 4096)
+		if i%2 != 0 {
+			time.Sleep(20 * time.Millisecond)
+			p.Play()
+		}
+		// Let the small queues fill; progress afterwards must come from playback.
+		time.Sleep(100 * time.Millisecond)
+		before := src.frames.Load()
+		deadline := time.Now().Add(time.Second)
+		for src.frames.Load() <= before && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if src.frames.Load() <= before {
+			t.Fatalf("skip %d left appsrc stopped", i)
+		}
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 const (
@@ -35,7 +37,7 @@ func NewClient(apiKey, apiSecret, sessionKey string) *Client {
 		apiKey:     apiKey,
 		apiSecret:  apiSecret,
 		sessionKey: sessionKey,
-		http:       &http.Client{Timeout: 15 * time.Second},
+		http:       &http.Client{Timeout: 15 * time.Second, CheckRedirect: httpguard.SameOriginRedirect},
 	}
 }
 

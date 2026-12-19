@@ -208,6 +208,7 @@ type uiLines struct {
 	bass     float64       // the lows alone, eased: the rules follow them
 	kick     float64       // the bass drum: up at once, gone in a quarter of a second
 	touches  []lineTouch   // what the hand has just done (see lines_touch.go)
+	ctlHover int           // hovered control button (-1 = none, 0..3)
 	viewTook time.Duration // how long the last screen took to lay out (for UTUIMP_LINES_LOG)
 	// viewParts and stripTook: where that time and a frame's went (for
 	// UTUIMP_LINES_LOG).
@@ -1337,8 +1338,12 @@ func (m *Model) linesDraw(dt float64, now time.Time) string {
 					pop[2] -= 0.6 * spring(now.Sub(t.at).Seconds()) // pressed
 				}
 			}
+			hoverCtl := 0
+			if l.ctlHover >= 0 && l.ctlHover < 4 {
+				hoverCtl = l.ctlHover + 1
+			}
 			drawControls(st.rgba, w, h, float64(l.cellH)*drawScale, ctlLook{ctlState: ctl, pop: pop, kick: l.kick,
-				spin: float64(now.UnixMilli()%1200) / 1200 * 2 * math.Pi, pal: l.pal, fg: fg})
+				spin: float64(now.UnixMilli()%1200) / 1200 * 2 * math.Pi, pal: l.pal, fg: fg, hover: hoverCtl})
 		case i == stripLyrics:
 			white := vcol{1, 1, 1}
 			// A line a picture once they have come up (while they come up

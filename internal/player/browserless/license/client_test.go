@@ -57,3 +57,21 @@ func TestFetchLibraryAssetURLEmptySongListIsUnavailable(t *testing.T) {
 		t.Fatalf("err = %v, want ErrTrackUnavailable", err)
 	}
 }
+
+func TestPlaybackRedirectCannotLeakUserToken(t *testing.T) {
+	c := NewClient(&config.Config{AppleUserToken: "secret", AppleDeveloperToken: "developer"})
+	requests := 0
+	c.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if requests > 1 {
+			t.Error("redirect request escaped with credentials")
+		}
+		return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": {"https://attacker.example/collect"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	if _, err := c.FetchPlaybackInfo(context.Background(), "123", false); err == nil {
+		t.Fatal("foreign redirect accepted")
+	}
+	if requests != 1 {
+		t.Fatalf("requests = %d", requests)
+	}
+}

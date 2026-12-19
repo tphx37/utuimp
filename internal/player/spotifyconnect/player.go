@@ -19,7 +19,6 @@ import (
 
 	"github.com/tphx37/utuimp/internal/audioquality"
 	"github.com/tphx37/utuimp/internal/player"
-	"github.com/tphx37/utuimp/internal/provider"
 	"github.com/tphx37/utuimp/internal/provider/spotify"
 )
 
@@ -32,6 +31,9 @@ type Player struct {
 	prov *spotify.Provider
 	log  func(string)
 
+	transport sync.Mutex // serialize playback changes, including device recovery
+	pendingID string
+	pendingAt time.Time
 	mu        sync.Mutex
 	state     player.State
 	subs      []chan player.State
@@ -107,7 +109,6 @@ func (p *Player) fail(err error) error {
 	}
 	p.mu.Lock()
 	p.state.Error = err.Error()
-	p.state.Loading = false
 	p.mu.Unlock()
 	p.log("[spotify] " + err.Error())
 	p.broadcast()
@@ -184,10 +185,27 @@ func (p *Player) event(ev Event) {
 		return
 	}
 	switch ev.Name {
+	case "session_disconnected":
+		// librespot reconnects on its own. Its Connect ID can change on return.
+		p.mu.Lock()
+		if p.ownDevice {
+			p.deviceID = ""
+		}
+		p.mu.Unlock()
+		p.refresh()
 	case "playing":
+		p.mu.Lock()
+		noTrack := p.state.Track == nil
+		p.mu.Unlock()
+		if noTrack {
+			p.refresh()
+		}
 		if held != 0 {
-			p.setPlaying(true)
-			p.release(held, true, ev.Pending)
+			if p.setPlaying(true) {
+				p.release(held, true, ev.Pending)
+			} else if !play {
+				p.release(held, false, ev.Pending)
+			}
 			return
 		}
 		if p.setPlaying(true) {
@@ -217,13 +235,14 @@ func (p *Player) event(ev Event) {
 // state). It reports whether the report was taken.
 func (p *Player) setPlaying(on bool) bool {
 	p.mu.Lock()
-	if time.Since(p.cmdAt) < commandHold && p.state.Playing != on {
+	if time.Since(p.cmdAt) < commandHold && p.state.Playing != on && (!on || p.pendingID == "") {
 		p.mu.Unlock()
 		return false
 	}
-	changed := p.state.Playing != on || (on && p.state.Loading)
+	loadingDone := on && p.state.Track != nil && p.pendingID == ""
+	changed := p.state.Playing != on || (loadingDone && p.state.Loading)
 	p.state.Playing = on
-	if on {
+	if loadingDone {
 		p.state.Loading = false
 	}
 	p.mu.Unlock()
@@ -274,6 +293,18 @@ func (p *Player) release(gen int, play bool, skip int) {
 	p.mu.Unlock()
 	if out != nil {
 		out.Release(play, skip)
+	}
+}
+
+// AttachLocal pins discovery to the local player before Spotify lists it.
+func (p *Player) AttachLocal(ls *Librespot) {
+	p.mu.Lock()
+	p.deviceID = ""
+	p.ownDevice = true
+	p.mu.Unlock()
+	if out := ls.Output(); out != nil {
+		p.SetOutput(out)
+		p.FollowEvents(ls.Events())
 	}
 }
 
@@ -341,105 +372,182 @@ func ctx10() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
-// playFrom starts the local queue at idx on the device.
-func (p *Player) playFrom(idx int) error {
+// Retry only a definite rejection. Replaying a timed-out skip could skip twice.
+func (p *Player) command(method, path string, extra url.Values, body any) error {
+	ctx, cancel := ctx10()
+	defer cancel()
+	send := func(q url.Values) error {
+		maps.Copy(q, extra)
+		return p.c.Do(ctx, method, path, q, body, nil)
+	}
+	q, err := p.devQuery(ctx)
+	if err == nil {
+		err = send(q)
+	}
 	p.mu.Lock()
-	if idx < 0 || idx >= len(p.queue) {
+	local := p.ownDevice
+	p.mu.Unlock()
+	restricted := errors.Is(err, spotify.ErrPlaybackRestricted)
+	if errors.Is(err, spotify.ErrNoDevice) || (local && restricted) {
+		old := q.Get("device_id")
+		p.mu.Lock()
+		if p.deviceID == old {
+			p.deviceID = ""
+		}
+		p.mu.Unlock()
+		// During a reconnect librespot can disappear from the list briefly.
+		for _, delay := range []time.Duration{0, 350 * time.Millisecond, time.Second, 2 * time.Second} {
+			select {
+			case <-p.done:
+				return context.Canceled
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(delay):
+			}
+			fresh, e := p.devQuery(ctx)
+			if local && errors.Is(e, spotify.ErrNoDevice) {
+				continue
+			}
+			if e == nil && (!restricted || fresh.Get("device_id") != old) {
+				err = send(fresh)
+			}
+			break
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	if local && errors.Is(err, spotify.ErrNoDevice) {
+		return fmt.Errorf("librespot has not registered with Spotify Connect yet: %w", err)
+	}
+	if local && path == "/me/player/play" && errors.Is(err, spotify.ErrPlaybackRestricted) {
+		err = fmt.Errorf("%w; librespot may need an update (see docs/troubleshooting.md#spotify)", err)
+	}
+	return fmt.Errorf("%s %s: %w", method, path, err)
+}
+
+func (p *Player) simple(method, path string, extra url.Values) error {
+	return p.fail(p.command(method, path, extra, nil))
+}
+
+func (p *Player) playFrom(idx int) error {
+	p.transport.Lock()
+	defer p.transport.Unlock()
+	return p.start(idx, nil)
+}
+
+func (p *Player) start(idx int, queue []string) error {
+	p.mu.Lock()
+	replaceQueue := queue != nil
+	if queue == nil {
+		queue = p.queue
+	}
+	if idx < 0 || idx >= len(queue) {
 		p.mu.Unlock()
 		return nil
 	}
-	p.idx = idx
-	ids := p.queue[idx:min(len(p.queue), idx+maxURIs)]
+	ids := queue[idx:min(len(queue), idx+maxURIs)]
 	uris := make([]string, len(ids))
 	for i, id := range ids {
 		uris[i] = "spotify:track:" + id
 	}
+	playing := p.state.Playing
+	if p.ownDevice {
+		p.pendingID = ids[0]
+	}
+	p.pendingAt = time.Now()
 	p.state.Loading = true
-	p.state.Playing = true // it is asked to play
 	p.state.Error = ""
 	p.mu.Unlock()
 	p.hold(true)
 	p.broadcast()
-
-	ctx, cancel := ctx10()
-	defer cancel()
-	q, err := p.devQuery(ctx)
-	if err != nil {
-		return p.fail(err)
-	}
-	err = p.c.Do(ctx, http.MethodPut, "/me/player/play", q, map[string]any{"uris": uris}, nil)
-	if errors.Is(err, spotify.ErrNoDevice) {
-		// The remembered device went away: pick again once.
-		p.mu.Lock()
-		p.deviceID = ""
-		p.mu.Unlock()
-		if q, err = p.devQuery(ctx); err == nil {
-			err = p.c.Do(ctx, http.MethodPut, "/me/player/play", q, map[string]any{"uris": uris}, nil)
+	err := p.command(http.MethodPut, "/me/player/play", nil, map[string]any{"uris": uris})
+	p.mu.Lock()
+	if err == nil {
+		if !p.ownDevice {
+			p.cmdAt = time.Time{}
 		}
-	}
-	if err != nil {
-		p.mu.Lock()
-		ownDevice := p.ownDevice
-		p.mu.Unlock()
-		if ownDevice && errors.Is(err, spotify.ErrPlaybackRestricted) {
-			err = fmt.Errorf("%w; librespot may need an update (see docs/troubleshooting.md#spotify)", err)
+		if replaceQueue {
+			p.queue = queue
 		}
-		err = fmt.Errorf("PUT /me/player/play: %w", err)
+		p.idx = idx
+	} else {
+		p.pendingID = ""
 	}
-	return p.fail(err)
+	p.mu.Unlock()
+	return p.finishTransport(err, playing)
 }
 
-// simple sends a body-less playback command.
-func (p *Player) simple(method, path string, extra url.Values) error {
-	ctx, cancel := ctx10()
-	defer cancel()
-	q, err := p.devQuery(ctx)
+func (p *Player) finishTransport(err error, previous bool) error {
+	p.mu.Lock()
+	p.state.Error = ""
 	if err != nil {
-		return p.fail(err)
+		p.state.Playing = previous
+		p.state.Loading = false
+		p.pendingID = ""
+		p.cmdAt = time.Time{}
+		p.heldPlay = previous
 	}
-	maps.Copy(q, extra)
-	err = p.c.Do(ctx, method, path, q, nil, nil)
-	if err != nil {
-		err = fmt.Errorf("%s %s: %w", method, path, err)
+	held, out := p.held, p.out
+	p.mu.Unlock()
+	if err != nil && out != nil {
+		switch {
+		case held != 0:
+			p.release(held, previous, 0)
+		case previous:
+			out.Play()
+		default:
+			out.Pause()
+		}
 	}
 	return p.fail(err)
 }
 
 // ── player.Player ──────────────────────────────────────────────────────────
 
-func (p *Player) Play() error {
+func (p *Player) Play() error  { return p.setTransport(true) }
+func (p *Player) Pause() error { return p.setTransport(false) }
+func (p *Player) setTransport(play bool) error {
+	p.transport.Lock()
+	defer p.transport.Unlock()
 	p.mu.Lock()
-	idle := p.state.Track == nil && len(p.queue) > 0
-	idx := p.idx
-	p.mu.Unlock()
-	if idle {
-		return p.playFrom(idx)
+	if play && p.state.Track == nil && len(p.queue) > 0 {
+		idx := p.idx
+		p.mu.Unlock()
+		return p.start(idx, nil)
 	}
-	p.mu.Lock()
-	p.state.Playing = true
-	p.cmdAt = time.Now()
-	p.heldPlay = true // a skip under way plays once it gets there
+	previous := p.state.Playing
 	out := p.out
-	p.mu.Unlock()
-	if out != nil {
-		out.Play()
+	path := "/me/player/play"
+	if !play {
+		path = "/me/player/pause"
+		p.pendingID = ""
+		p.state.Loading = false
+		p.state.Playing = false
+		p.cmdAt = time.Now()
+		p.heldPlay = false
 	}
-	p.broadcast()
-	return p.simple(http.MethodPut, "/me/player/play", nil)
-}
-
-func (p *Player) Pause() error {
-	p.mu.Lock()
-	p.state.Playing = false
-	p.cmdAt = time.Now()
-	p.heldPlay = false // a skip under way stays paused once it gets there
-	out := p.out
 	p.mu.Unlock()
-	if out != nil {
-		out.Pause() // silence now, not when the request gets there
+	if !play {
+		if out != nil {
+			out.Pause()
+		}
+		p.broadcast()
 	}
-	p.broadcast()
-	return p.simple(http.MethodPut, "/me/player/pause", nil)
+	err := p.command(http.MethodPut, path, nil, nil)
+	if play && err == nil {
+		p.mu.Lock()
+		p.state.Playing = true
+		p.heldPlay = true
+		p.cmdAt = time.Now()
+		held := p.held
+		p.mu.Unlock()
+		if out != nil && held == 0 {
+			out.Play()
+		}
+		p.broadcast()
+	}
+	return p.finishTransport(err, previous)
 }
 
 func (p *Player) Stop() error { return p.Pause() }
@@ -447,29 +555,27 @@ func (p *Player) Stop() error { return p.Pause() }
 // Next, Previous and Seek hold the output until the new place plays (see
 // hold): until Spotify gets the command to librespot, what it sends is
 // still the old place.
-func (p *Player) Next() error {
-	p.mu.Lock()
-	p.state.Loading = true
-	playing := p.state.Playing
-	p.mu.Unlock()
-	p.hold(playing)
-	return p.simple(http.MethodPost, "/me/player/next", nil)
-}
-
-func (p *Player) Previous() error {
-	p.mu.Lock()
-	playing := p.state.Playing
-	p.mu.Unlock()
-	p.hold(playing)
-	return p.simple(http.MethodPost, "/me/player/previous", nil)
-}
-
+func (p *Player) Next() error     { return p.move("next", nil) }
+func (p *Player) Previous() error { return p.move("previous", nil) }
 func (p *Player) Seek(pos time.Duration) error {
+	return p.move("seek", url.Values{"position_ms": {strconv.FormatInt(pos.Milliseconds(), 10)}})
+}
+func (p *Player) move(action string, extra url.Values) error {
+	p.transport.Lock()
+	defer p.transport.Unlock()
 	p.mu.Lock()
 	playing := p.state.Playing
+	method := http.MethodPost
+	if action == "seek" {
+		method = http.MethodPut
+	} else {
+		p.state.Loading = true
+		p.pendingAt = time.Now()
+		p.pendingID = ""
+	}
 	p.mu.Unlock()
 	p.hold(playing)
-	return p.simple(http.MethodPut, "/me/player/seek", url.Values{"position_ms": {strconv.FormatInt(pos.Milliseconds(), 10)}})
+	return p.finishTransport(p.command(method, "/me/player/"+action, extra, nil), playing)
 }
 
 // volumeHold is how long after a local change the polled device volume is
@@ -536,10 +642,9 @@ func (p *Player) SetQueue(ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	p.mu.Lock()
-	p.queue = append([]string(nil), ids...)
-	p.mu.Unlock()
-	return p.playFrom(0)
+	p.transport.Lock()
+	defer p.transport.Unlock()
+	return p.start(0, append([]string(nil), ids...))
 }
 
 func (p *Player) SetPlaylist(_ string, startIdx int) error { return p.playFrom(startIdx) }
@@ -692,7 +797,7 @@ const (
 
 // poll mirrors the device's playback into the player state.
 func (p *Player) poll() {
-	var curID string
+
 	wait := time.Second
 	for {
 		select {
@@ -706,24 +811,59 @@ func (p *Player) poll() {
 		var st playbackState
 		err := p.c.Do(ctx, http.MethodGet, "/me/player", nil, nil, &st)
 		cancel()
+		p.mu.Lock()
+		expired := p.state.Loading && !p.pendingAt.IsZero() && time.Since(p.pendingAt) > 15*time.Second
+		if expired {
+			p.pendingID = ""
+			p.state.Loading = false
+			p.state.Error = "Spotify did not confirm playback"
+			if p.state.Track == nil {
+				p.state.Playing = false
+			}
+		}
+		p.mu.Unlock()
+		if expired {
+			p.log("[spotify] playback confirmation timed out")
+			p.broadcast()
+		}
 		var rl spotify.ErrRateLimited
 		switch {
 		case errors.As(err, &rl):
 			wait = rl.Wait
 			continue
 		case err != nil || len(st.Item) == 0 || string(st.Item) == "null":
-			wait = pollIdle
+			p.mu.Lock()
+			active := p.state.Playing || p.state.Loading
+			p.mu.Unlock()
+			if active {
+				wait = pollPlaying
+			} else {
+				wait = pollIdle
+			}
 			continue
 		}
-		var track *provider.Track
-		if tr, perr := p.prov.ParseTrack(st.Item); perr == nil && tr.ID != curID {
-			track = &tr
-			curID = tr.ID
+		tr, perr := p.prov.ParseTrack(st.Item)
+		if perr != nil {
+			continue
 		}
-
+		curID := tr.ID
 		p.mu.Lock()
-		if track != nil {
-			p.state.Track = track
+		if p.pendingID != "" {
+			if curID != p.pendingID || !st.IsPlaying || (p.ownDevice && st.Device.ID != "" && st.Device.ID != p.deviceID) {
+				p.mu.Unlock()
+				wait = time.Second
+				continue
+			}
+			p.pendingID = ""
+			p.cmdAt = time.Time{}
+		}
+		if p.state.Loading && p.state.Track != nil && p.state.Track.ID == curID && time.Since(p.pendingAt) < commandHold && p.pendingID == "" && !p.cmdAt.IsZero() {
+			p.mu.Unlock()
+			wait = time.Second
+			continue
+		}
+		if p.state.Track == nil || p.state.Track.ID != curID {
+			p.state.Track = &tr
 			for i, id := range p.queue {
 				if id == curID {
 					p.idx = i
@@ -744,6 +884,7 @@ func (p *Player) poll() {
 			}
 		}
 		p.state.Loading = false
+		p.state.Error = ""
 		p.state.Position = time.Duration(st.ProgressMs) * time.Millisecond
 		p.state.ShuffleMode = st.ShuffleState
 		switch st.RepeatState {

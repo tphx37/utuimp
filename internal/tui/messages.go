@@ -41,6 +41,10 @@ type Options struct {
 	OpenSettings string
 	// Welcome greets a first-time user in the settings panel.
 	Welcome bool
+	// TVMode enables the 10-foot D-Pad-friendly action-list layout (--tv).
+	TVMode bool
+	// TouchMode enables the pointer/touch navigation bar and full mouse-first UI (--touch).
+	TouchMode bool
 }
 
 // RefreshLocalMsg requests a rescan after changing local music folders.

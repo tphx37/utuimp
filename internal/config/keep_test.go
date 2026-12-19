@@ -1,6 +1,7 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,5 +71,57 @@ func TestCredentialsSurviveAnOldBuild(t *testing.T) {
 func TestTestsCannotSaveTheRealConfig(t *testing.T) {
 	if err := (&Config{}).Save(""); err != errTestDefaultPath {
 		t.Errorf("err = %v, want errTestDefaultPath", err)
+	}
+}
+
+func TestCredentialMirrorDoesNotFollowTemporarySymlink(t *testing.T) {
+	dir := t.TempDir()
+	victimDir := t.TempDir()
+	victim := filepath.Join(victimDir, "victim")
+	if err := os.WriteFile(victim, []byte("keep me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, "credentials.json.tmp")); err != nil {
+		t.Skip(err)
+	}
+	cfg := &Config{AppleUserToken: "private-token"}
+	if err := cfg.Save(filepath.Join(dir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fs.ReadFile(os.DirFS(victimDir), "victim")
+	if err != nil || string(got) != "keep me" {
+		t.Fatalf("victim overwritten: %q %v", got, err)
+	}
+	saved, err := fs.ReadFile(os.DirFS(dir), "credentials.json")
+	if err != nil || !strings.Contains(string(saved), "private-token") {
+		t.Fatalf("credentials not saved: %q %v", saved, err)
+	}
+}
+
+func TestCredentialMirrorDoesNotReusePublicTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	// Simulate an existing public file, without writing any credentials into it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.WriteFile("credentials.json.tmp", nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{AppleUserToken: "private-token"}
+	if err := cfg.Save(filepath.Join(dir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	data, err := root.ReadFile("credentials.json.tmp")
+	if err != nil || len(data) != 0 {
+		t.Fatalf("old temporary file received secrets: %q %v", data, err)
+	}
+	st, err := root.Stat("credentials.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0600 {
+		t.Fatalf("credentials permissions: %o", st.Mode().Perm())
 	}
 }

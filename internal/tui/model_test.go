@@ -22,6 +22,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/tphx37/utuimp/internal/config"
+	"github.com/tphx37/utuimp/internal/i18n"
 	"github.com/tphx37/utuimp/internal/player"
 	"github.com/tphx37/utuimp/internal/provider"
 	"github.com/tphx37/utuimp/internal/tui/art"
@@ -4759,7 +4760,7 @@ func TestMouseWheelMovesOneItem(t *testing.T) {
 	if m.queueMiniCursor != 2 {
 		t.Errorf("cursor = %d after two notches, want 2", m.queueMiniCursor)
 	}
-	if v := m.View(); v.MouseMode != tea.MouseModeCellMotion {
+	if v := m.View(); v.MouseMode != tea.MouseModeAllMotion && v.MouseMode != tea.MouseModeCellMotion {
 		t.Error("the view must ask for mouse events")
 	}
 }
@@ -4839,5 +4840,65 @@ func TestPlaylistPickerHeightStableWhileScrolling(t *testing.T) {
 		if got := lipgloss.Height(m.renderPlaylistPickerModal()); got != height {
 			t.Fatalf("cursor %d: picker height %d, want %d", i, got, height)
 		}
+	}
+}
+
+func TestFeedShowsLoadingWhileEngineStarting(t *testing.T) {
+	m := New(testCfg(), nil, nil, Options{})
+	m.historyPath = ""
+	m.Update(feedResultMsg{err: provider.ErrNotReady})
+	if !m.feedP.m.Loading() {
+		t.Fatal("feed should stay in loading state while engine is still starting")
+	}
+	if _, cmd := m.Update(EngineReadyMsg{Player: newMockPlayer(), Provider: &mockProvider{}}); cmd == nil {
+		t.Fatal("EngineReadyMsg should trigger feed load when feed was waiting")
+	}
+
+	m2 := New(testCfg(), nil, nil, Options{})
+	m2.historyPath = ""
+	m2.Update(feedResultMsg{err: provider.ErrNotReady})
+	m2.Update(InitErrMsg{Err: errors.New("connect failed")})
+	if m2.feedP.m.Loading() || !m2.feedP.m.NeedsLoad() {
+		t.Fatal("InitErrMsg should move waiting feed out of loading into error state")
+	}
+}
+
+func TestNotConnectedWhileEngineStartingShowsLoading(t *testing.T) {
+	m := New(testCfg(), nil, nil, Options{})
+	m.historyPath = ""
+	m.Update(errMsg{err: errNotConnected})
+	if m.errMsg != "" {
+		t.Fatalf("errMsg = %q while engine starting, want empty", m.errMsg)
+	}
+	if got := m.statusLine(60); !strings.Contains(got, i18n.T("Loading data…")) {
+		t.Fatalf("statusLine = %q, want %q", got, i18n.T("Loading data…"))
+	}
+
+	// Real connection failure still surfaces m.engineErr.
+	m.engineErr = "auth failed"
+	m.Update(errMsg{err: errNotConnected})
+	if m.errMsg != "auth failed" {
+		t.Fatalf("errMsg = %q, want %q", m.errMsg, "auth failed")
+	}
+
+	// Disconnected after engine is no longer starting still reports errNotConnected.
+	m2 := newModel(nil)
+	m2.provider = &mockProvider{}
+	m2.Update(errMsg{err: errNotConnected})
+	if m2.errMsg != i18n.T(errNotConnected.Error()) {
+		t.Fatalf("errMsg = %q, want %q", m2.errMsg, i18n.T(errNotConnected.Error()))
+	}
+}
+
+func TestLoadingTrackWithoutMetadataShowsLoading(t *testing.T) {
+	m := newModel(newMockPlayer())
+	m.playerState.Track = nil
+	m.playerState.Loading = true
+	m.playerState.Playing = true
+	if got := m.statusLine(60); !strings.Contains(got, i18n.T("Loading track…")) {
+		t.Fatalf("statusLine = %q, want %q", got, i18n.T("Loading track…"))
+	}
+	if got := strings.Join(m.coverIdleText(60), "\n"); !strings.Contains(got, i18n.T("Loading track…")) {
+		t.Fatalf("coverIdleText = %q, want %q", got, i18n.T("Loading track…"))
 	}
 }

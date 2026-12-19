@@ -62,3 +62,24 @@ func TestServeWaiting(t *testing.T) {
 		t.Error("a reloaded page should show how it ended, not the code")
 	}
 }
+
+func TestWaitingRejectsForeignHost(t *testing.T) {
+	url, finish, err := ServeWaiting(Page{Code: "private-code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish(nil)
+	for _, path := range []string{"", "status"} {
+		req, _ := http.NewRequest(http.MethodGet, url+path, nil)
+		req.Host = "attacker.example"
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || strings.Contains(string(body), "private-code") {
+			t.Fatalf("foreign host: HTTP %d, exposed code: %v", resp.StatusCode, strings.Contains(string(body), "private-code"))
+		}
+	}
+}

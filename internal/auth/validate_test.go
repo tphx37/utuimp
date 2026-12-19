@@ -185,3 +185,18 @@ func TestCheckTokens_NoStorefrontFromTiebreakerOrNetworkError(t *testing.T) {
 		t.Errorf("checkTokens = %v, %q, want TokensValid, \"\"", status, sf)
 	}
 }
+
+func TestProbeDoesNotLeakUserTokenOnRedirect(t *testing.T) {
+	reached := false
+	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
+	defer dst.Close()
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, dst.URL, http.StatusFound) }))
+	defer src.Close()
+	result, _ := probe(src.URL, "developer-secret", "user-secret")
+	if result != probeInconclusive {
+		t.Fatalf("result = %v", result)
+	}
+	if reached {
+		t.Fatal("foreign server received token probe")
+	}
+}

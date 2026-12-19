@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tphx37/utuimp/internal/httpguard"
 )
 
 const (
@@ -44,7 +46,7 @@ type Client struct {
 
 // NewClient returns a client authenticated with an OAuth token.
 func NewClient(token string) *Client {
-	return &Client{http: &http.Client{Timeout: 20 * time.Second}, base: apiBase, token: token, lang: "ru"}
+	return &Client{http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: httpguard.StreamRedirect}, base: apiBase, token: token, lang: "ru"}
 }
 
 type apiError struct {

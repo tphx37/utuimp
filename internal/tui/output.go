@@ -33,6 +33,13 @@ func (o *SharedOutput) Write(b []byte) (int, error) {
 	return o.f.Write(b)
 }
 
+// WriteString avoids copying the encoded graphics frame into a second buffer.
+func (o *SharedOutput) WriteString(s string) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.f.WriteString(s)
+}
+
 func (o *SharedOutput) Read(b []byte) (int, error) { return o.f.Read(b) }
 func (o *SharedOutput) Close() error               { return o.f.Close() }
 func (o *SharedOutput) Fd() uintptr                { return o.f.Fd() }

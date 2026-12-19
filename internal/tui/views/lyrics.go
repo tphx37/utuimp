@@ -86,6 +86,7 @@ type LyricsTranslateRequestMsg struct{}
 // Call SetLoading when a fetch starts, SetLyrics when it completes, and
 // SetPosition on every player-state update so the current line is highlighted.
 type LyricsModel struct {
+	coverHits        []int
 	sceneLines       []CoverSceneLine
 	sceneTranslation bool
 	// bare drops the "Lyrics · source" header (the cover view shows the
@@ -127,6 +128,11 @@ type LyricsModel struct {
 	pickerKind   pickerKind
 	pickerIdx    int
 	pickerScroll int
+}
+
+// RemoteLines returns the parsed lyric lines, whether they are synced, and the active line index.
+func (l *LyricsModel) RemoteLines() ([]lyrics.Line, bool, int) {
+	return l.lines, l.synced, l.currentIdx
 }
 
 type pickerKind int
@@ -811,7 +817,9 @@ func (l *LyricsModel) pickerView() string {
 			sb.WriteString("  " + num + label + "\n")
 		}
 	}
-	sb.WriteString("\n" + muted.Render(i18n.T("enter select · esc cancel")))
+	if !styles.TouchUI {
+		sb.WriteString("\n" + muted.Render(i18n.T("enter select · esc cancel")))
+	}
 	return sb.String()
 }
 
@@ -858,7 +866,11 @@ func (l *LyricsModel) langPickerView() string {
 	for _, r := range rows[l.pickerScroll:end] {
 		sb.WriteString(r + "\n")
 	}
-	sb.WriteString("\n" + muted.Render(i18n.T("1-6 quick pick · enter select · esc cancel")))
+	if styles.TouchUI {
+		sb.WriteString("\n" + styles.KeyName.Render(i18n.T("‹ Previous page    Next page ›")))
+	} else {
+		sb.WriteString("\n" + muted.Render(i18n.T("1-6 quick pick · enter select · esc cancel")))
+	}
 	return sb.String()
 }
 
@@ -963,4 +975,63 @@ func (l *LyricsModel) View() string {
 		sb.WriteByte('\n')
 	}
 	return sb.String()
+}
+
+// CoverHit maps wrapped text and its translation to the same timestamp.
+func (l *LyricsModel) CoverHit(row int) int {
+	if !l.synced || row < 0 || row >= len(l.coverHits) {
+		return -1
+	}
+	return l.coverHits[row]
+}
+
+func (l *LyricsModel) SeekLine(i int) tea.Cmd {
+	if l.picker || !l.synced || i < 0 || i >= len(l.lines) {
+		return nil
+	}
+	l.cursor = i
+	return l.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+}
+
+func (l *LyricsModel) LanguagePicker() bool { return l.picker && l.pickerKind == pickLang }
+
+func (l *LyricsModel) PageLanguages(step int) {
+	if !l.LanguagePicker() {
+		return
+	}
+	size := max(3, l.height-6)
+	top := max(0, min(l.pickerScroll+step*size, len(TranslateLangs)+1-size))
+	idx := top
+	if idx > len(popularLangs) {
+		idx--
+	}
+	l.pickerScroll = top
+	l.pickerIdx = min(idx, len(TranslateLangs)-1)
+}
+
+func (l *LyricsModel) PickRow(row int) tea.Cmd {
+	if !l.picker {
+		return nil
+	}
+	if l.pickerKind == pickSource {
+		i := row - 5
+		if i >= 0 && i < len(lyrics.Sources) {
+			return l.pick(i)
+		}
+		return nil
+	}
+	if row < 4 || row >= l.height-2 {
+		return nil
+	}
+	i := row - 4 + l.pickerScroll
+	if i == len(popularLangs) {
+		return nil
+	}
+	if i > len(popularLangs) {
+		i--
+	}
+	if i >= 0 && i < len(TranslateLangs) {
+		return l.pick(i)
+	}
+	return nil
 }

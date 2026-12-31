@@ -49,7 +49,7 @@ class PackageManifestsTest(unittest.TestCase):
             manifests = {}
             for suffix, kind in (("", "version"), (".installer", "installer"), (".locale.en-US", "defaultLocale")):
                 header, body = archive.read(f"{prefix}{suffix}.yaml").decode().split("\n\n", 1)
-                self.assertEqual(header, f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind.lower()}.1.28.0.schema.json")
+                self.assertEqual(header, f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}.1.28.0.schema.json")
                 manifests[kind] = json.loads(body)
                 self.assertEqual(manifests[kind]["ManifestType"], kind)
                 self.assertEqual(manifests[kind]["ManifestVersion"], "1.28.0")

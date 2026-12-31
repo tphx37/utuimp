@@ -72,7 +72,7 @@ foreach ($d in $deps) {
         $missing += $d
     }
 }
-if (-not (Have "librespot")) {
+if (-not $release -and -not (Have "librespot")) {
     Write-Host "    --  librespot is not installed (optional: Spotify playback): https://github.com/librespot-org/librespot/wiki/Compiling" -ForegroundColor Yellow
 }
 
@@ -110,6 +110,11 @@ foreach ($d in $deps) {
         finally { Pop-Location }
     }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    if ($release -and (Test-Path (Join-Path $source "utuimp-librespot.exe") -PathType Leaf)) {
+        foreach ($file in @("LICENSE-librespot", "NOTICE-librespot.html", "utuimp-librespot.exe")) {
+            Copy-Item (Join-Path $source $file) (Join-Path $dir $file) -Force
+        }
+    }
     Copy-Item (Join-Path $source "utuimp.exe") (Join-Path $dir "utuimp.exe") -Force
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

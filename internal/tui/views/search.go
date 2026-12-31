@@ -129,8 +129,11 @@ func NewSearch(prov provider.Provider) *SearchModel {
 func (m *SearchModel) Init() tea.Cmd { return nil }
 
 func (m *SearchModel) SetSize(w, h int) {
-	m.width = w
-	m.height = h
+	shrinking := h < m.height
+	m.width, m.height = w, h
+	if shrinking && len(m.rows) > 0 {
+		m.ensureCursorVisible()
+	}
 }
 
 // SetResults updates the model with a full search result (tracks + albums + playlists).
@@ -213,6 +216,10 @@ func (m *SearchModel) advance(from, dir int) int {
 // within m.height visual lines.
 func (m *SearchModel) ensureCursorVisible() {
 	h := max(1, m.height)
+	if h <= 2 {
+		m.scroll = max(0, m.cursor)
+		return
+	}
 	// Cursor is above the scroll window: scroll up to it.
 	if m.cursor < m.scroll {
 		m.scroll = m.cursor
@@ -414,8 +421,23 @@ func (m *SearchModel) View() string {
 		}
 		return "  " + hs.Render(m.artist.artist.Name) + "\n  " + status
 	}
-	if len(m.rows) == 0 {
+	if len(m.rows) == 0 || m.height < 1 {
 		return ""
+	}
+	if m.height == 1 {
+		row := m.rows[m.cursor]
+		var label string
+		switch {
+		case row.track != nil:
+			label = TrackLabel(*row.track)
+		case row.album != nil:
+			label = row.album.Title
+		case row.artist != nil:
+			label = row.artist.Name
+		case row.playlist != nil:
+			label = row.playlist.Name
+		}
+		return styles.Selected.Render(" ▸ " + label)
 	}
 
 	itemTitle := lipgloss.NewStyle().Foreground(styles.ColorFg)
@@ -424,7 +446,7 @@ func (m *SearchModel) View() string {
 
 	var sb strings.Builder
 	linesLeft := m.height
-	start := max(0, m.scroll)
+	start := m.viewportStart()
 
 	// Seed currentAccent from the nearest header that sits above the current
 	// scroll window.  Without this, items whose section header has already
@@ -556,49 +578,48 @@ func (m *SearchModel) View() string {
 	return sb.String()
 }
 
-// HoverRow moves selection to the search result item at visual line listRow within View().
-func (m *SearchModel) HoverRow(listRow int) {
-	if listRow < 0 || len(m.rows) == 0 {
-		return
+func (m *SearchModel) viewportStart() int {
+	if m.height <= 2 {
+		return max(0, m.cursor)
+	}
+	return max(0, m.scroll)
+}
+
+func (m *SearchModel) itemAtLine(listRow int) int {
+	if listRow < 0 || listRow >= m.height {
+		return -1
 	}
 	line := 0
-	for i := max(0, m.scroll); i < len(m.rows); i++ {
+	for i := m.viewportStart(); i < len(m.rows); i++ {
 		row := m.rows[i]
-		if row.header {
-			line++
-			continue
+		n := rowLines(row)
+		if !row.header && listRow >= line && listRow < line+n {
+			if line+n <= m.height || m.height == 1 {
+				return i
+			}
+			break
 		}
-		if listRow >= line && listRow < line+2 {
-			m.cursor = i
-			return
-		}
-		line += 2
+		line += n
+	}
+	return -1
+}
+
+// HoverRow moves selection to the search result item at visual line listRow within View().
+func (m *SearchModel) HoverRow(listRow int) {
+	if i := m.itemAtLine(listRow); i >= 0 {
+		m.cursor = i
 	}
 }
 
-// ClickRow selects the search result item at visual line listRow within View().
-// It returns true if the clicked item was already selected (should activate).
+// ClickRow selects the result, returning true when it should be activated.
 func (m *SearchModel) ClickRow(listRow int) bool {
-	if listRow < 0 || len(m.rows) == 0 {
+	i := m.itemAtLine(listRow)
+	if i < 0 {
 		return false
 	}
-	line := 0
-	for i := max(0, m.scroll); i < len(m.rows); i++ {
-		row := m.rows[i]
-		if row.header {
-			line++
-			continue
-		}
-		if listRow >= line && listRow < line+2 {
-			if m.cursor == i {
-				return true
-			}
-			m.cursor = i
-			return styles.TouchUI
-		}
-		line += 2
-	}
-	return false
+	active := m.cursor == i || styles.TouchUI
+	m.cursor = i
+	return active
 }
 
 // Focus / Focused — kept for backward compatibility (input is managed by the model).

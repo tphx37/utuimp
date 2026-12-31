@@ -43,9 +43,9 @@ func TestConsolePalette(t *testing.T) {
 	if pal[0] != (color.RGBA{0x1a, 0x1b, 0x26, 0xff}) || pal[5] != (color.RGBA{0xc6, 0x78, 0xdd, 0xff}) {
 		t.Errorf("palette slots don't follow the theme: %v", pal)
 	}
-	// The system theme has no colours of its own: classic's are used.
+	// The system theme has no colours of its own: the default RGB colours are used.
 	if ConsolePalette(SystemTheme()) != pal {
-		t.Error("system theme should get the classic palette")
+		t.Error("system theme should get the default RGB palette")
 	}
 	seq := consolePaletteSeq(pal)
 	if want := "\x1b]P01a1b26"; seq[:len(want)] != want {

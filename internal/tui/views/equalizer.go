@@ -18,9 +18,7 @@ const (
 	eqMaxGain = 12.0
 	eqStep    = 0.5
 
-	eqOverheadRows = 5 // title + blank + gain row + freq label + help line
-	eqMinBarH      = 4
-	eqMaxBarH      = 24
+	eqMaxBarH = 24
 )
 
 type EQChangeMsg struct {
@@ -77,44 +75,59 @@ func (m *EQModel) Update(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *EQModel) bandWindow() (start, end, colW int) {
+	const minColW = 7
+	count := min(len(m.bands), max(1, (m.width-2)/minColW))
+	start = m.cursor / count * count
+	return start, min(start+count, len(m.bands)), max(minColW, (m.width-2)/count)
+}
+
+func (m *EQModel) chartHeaderRows() int {
+	if m.height >= 10 {
+		return 2
+	}
+	if m.height >= 6 {
+		return 1
+	}
+	return 0
+}
+
 func (m *EQModel) barHeight() int {
-	available := m.height - eqOverheadRows
-	return max(eqMinBarH, min(eqMaxBarH, available))
+	// Gain and frequency labels take two rows, and a bar includes zero.
+	bar := m.height - m.chartHeaderRows() - 3
+	if m.height >= 10 {
+		bar-- // help line
+	}
+	return max(0, min(eqMaxBarH, bar))
 }
 
 func (m *EQModel) View() string {
-	if len(m.bands) == 0 {
+	if len(m.bands) == 0 || m.height < 1 {
 		return ""
 	}
-
 	title := lipgloss.NewStyle().
 		Foreground(styles.ColorPrimary).
 		Bold(true).
 		Render(i18n.T("Equalizer"))
-
-	help := lipgloss.NewStyle().
-		Foreground(styles.ColorMuted).
-		Render(i18n.T("←/→ band  ↑/↓ gain  0 reset band  r reset all  e close"))
-
+	help := styles.QueueItemMuted.Render(i18n.T("←/→ band  ↑/↓ gain  0 reset band  r reset all  e close"))
 	if styles.TouchUI {
 		help = styles.QueueItemMuted.Render(i18n.T("Tap a bar to set gain · Tap Hz to reset"))
 	}
-	colW := max(7, (m.width-2)/len(m.bands))
-	barH := m.barHeight()
-
-	var cols []string
-	for i, b := range m.bands {
-		cols = append(cols, m.renderBand(i, b, colW, barH))
+	start, end, colW := m.bandWindow()
+	if start > 0 || end < len(m.bands) {
+		title += styles.QueueItemMuted.Render(fmt.Sprintf("  %d–%d / %d", start+1, end, len(m.bands)))
 	}
-
-	bands := lipgloss.JoinHorizontal(lipgloss.Top, cols...)
-
-	return lipgloss.JoinVertical(lipgloss.Left,
-		title,
-		"",
-		bands,
-		help,
-	)
+	barH := m.barHeight()
+	var cols []string
+	for i := start; i < end; i++ {
+		cols = append(cols, m.renderBand(i, m.bands[i], colW, barH))
+	}
+	lines := []string{title, ""}[:m.chartHeaderRows()]
+	lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, cols...))
+	if m.height >= 10 {
+		lines = append(lines, help)
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
 
 func (m *EQModel) renderBand(idx int, b player.EQBand, colW, barH int) string {
@@ -162,11 +175,15 @@ func (m *EQModel) renderBand(idx int, b player.EQBand, colW, barH int) string {
 		gainStyle = gainStyle.Foreground(styles.ColorPrimary).Bold(true)
 	}
 
-	col := lipgloss.JoinVertical(lipgloss.Center,
-		gainStyle.Render(gain),
-		bar,
-		freqStyle.Render(freq),
-	)
+	var col string
+	switch {
+	case m.height == 1:
+		col = gainStyle.Render(freq + ":" + gain)
+	case barH == 0:
+		col = lipgloss.JoinVertical(lipgloss.Center, gainStyle.Render(gain), freqStyle.Render(freq))
+	default:
+		col = lipgloss.JoinVertical(lipgloss.Center, gainStyle.Render(gain), bar, freqStyle.Render(freq))
+	}
 
 	return lipgloss.NewStyle().Width(colW).Align(lipgloss.Center).Render(col)
 }
@@ -182,19 +199,25 @@ func (m *EQModel) TouchGain(x, y int) tea.Cmd {
 	if len(m.bands) == 0 || x < 0 {
 		return nil
 	}
-	col := x / max(7, (m.width-2)/len(m.bands))
+	start, end, colW := m.bandWindow()
+	col := start + x/colW
+	gainRow := m.chartHeaderRows()
 	h := m.barHeight()
-	if col >= len(m.bands) || y < 2 || y > h+4 {
+	freqRow := gainRow + 1
+	if h > 0 {
+		freqRow += h + 1
+	}
+	if col >= end || y < gainRow || y > freqRow {
 		return nil
 	}
 	m.cursor = col
-	if y == h+4 {
+	if y == freqRow {
 		return m.Update(tea.KeyPressMsg{Code: '0', Text: "0"})
 	}
-	if y == 2 {
+	if y == gainRow {
 		return nil
 	}
-	gain := eqMaxGain - float64(y-3)*(eqMaxGain-eqMinGain)/float64(h)
+	gain := eqMaxGain - float64(y-gainRow-1)*(eqMaxGain-eqMinGain)/float64(h)
 	m.bands[col].Gain = math.Round(gain/eqStep) * eqStep
 	bands := append([]player.EQBand(nil), m.bands...)
 	return func() tea.Msg { return EQChangeMsg{Bands: bands} }

@@ -199,6 +199,12 @@ utuimp --no-update
 
 `utuimp version` shows the installed version.
 
+Release archives starting with 5.0 include a separate `utuimp-librespot` player
+(`.exe` on Windows), `LICENSE-librespot` and `NOTICE-librespot.html`. Linux
+release binaries also need the system ALSA library. If a pre-5.0 self-updater
+copies only the main executable, reinstall from the 5.0 archive or installer
+to get the companion and its notices.
+
 ## Uninstalling
 
 Use the package manager that installed utuimp:
@@ -229,7 +235,9 @@ winget uninstall --id tphx37.utuimp --exact
 Linux / macOS / install script, with the default directory:
 
 ```bash
-rm -f "$HOME/.local/bin/utuimp"
+rm -f "$HOME/.local/bin/utuimp" "$HOME/.local/bin/utuimp-librespot" \
+      "$HOME/.local/bin/LICENSE-librespot" "$HOME/.local/bin/NOTICE-librespot.html"
+rm -rf "$HOME/.local/bin/utuimp-support"
 # Linux desktop entries, if installed:
 rm -f "$HOME/.local/share/applications/io.github.tphx37.utuimp.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/io.github.tphx37.utuimp.svg"
@@ -241,7 +249,10 @@ Windows / PowerShell install script (also removes its user PATH entry):
 ```powershell
 $dir = Join-Path $env:LOCALAPPDATA "Programs\utuimp"
 # If installed with UTUIMP_INSTALL_DIR, use that directory instead.
-Remove-Item (Join-Path $dir "utuimp.exe") -ErrorAction SilentlyContinue
+foreach ($file in @("utuimp.exe", "utuimp-librespot.exe", "LICENSE-librespot", "NOTICE-librespot.html")) {
+    Remove-Item (Join-Path $dir $file) -ErrorAction SilentlyContinue
+}
+Remove-Item (Join-Path $dir "utuimp-support") -Recurse -Force -ErrorAction SilentlyContinue
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", (($userPath -split ";" | Where-Object { $_.TrimEnd("\") -ne $dir.TrimEnd("\") }) -join ";"), "User")
 ```

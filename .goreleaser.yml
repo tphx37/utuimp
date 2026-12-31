@@ -13,8 +13,6 @@ builds:
     ldflags:
       - -s -w
       - -X 'github.com/tphx37/utuimp/internal/version.Version={{ .Version }}'
-      - -X 'github.com/tphx37/utuimp/internal/auth.tokenURL={{ .Env.UTUIMP_TOKEN_URL }}'
-      - -X 'github.com/tphx37/utuimp/internal/auth.clientKey={{ .Env.UTUIMP_CLIENT_KEY }}'
       - -X 'github.com/tphx37/utuimp/internal/lastfm.apiKey={{ .Env.LASTFM_API_KEY }}'
       - -X 'github.com/tphx37/utuimp/internal/lastfm.apiSecret={{ .Env.LASTFM_API_SECRET }}'
     env:
@@ -38,8 +36,6 @@ builds:
     ldflags:
       - -s -w
       - -X 'github.com/tphx37/utuimp/internal/version.Version={{ .Version }}'
-      - -X 'github.com/tphx37/utuimp/internal/auth.tokenURL={{ .Env.UTUIMP_TOKEN_URL }}'
-      - -X 'github.com/tphx37/utuimp/internal/auth.clientKey={{ .Env.UTUIMP_CLIENT_KEY }}'
       - -X 'github.com/tphx37/utuimp/internal/lastfm.apiKey={{ .Env.LASTFM_API_KEY }}'
       - -X 'github.com/tphx37/utuimp/internal/lastfm.apiSecret={{ .Env.LASTFM_API_SECRET }}'
     env:
@@ -71,8 +67,6 @@ builds:
     ldflags:
       - -s -w
       - -X 'github.com/tphx37/utuimp/internal/version.Version={{ .Version }}'
-      - -X 'github.com/tphx37/utuimp/internal/auth.tokenURL={{ .Env.UTUIMP_TOKEN_URL }}'
-      - -X 'github.com/tphx37/utuimp/internal/auth.clientKey={{ .Env.UTUIMP_CLIENT_KEY }}'
       - -X 'github.com/tphx37/utuimp/internal/lastfm.apiKey={{ .Env.LASTFM_API_KEY }}'
       - -X 'github.com/tphx37/utuimp/internal/lastfm.apiSecret={{ .Env.LASTFM_API_SECRET }}'
     env:
@@ -100,6 +94,9 @@ archives:
       - CHANGELOG*
       - flatpak/io.github.tphx37.utuimp.desktop
       - assets/logo.png
+      - src: dist-librespot/librespot-{{ .Os }}_{{ .Arch }}/*
+        dst: .
+        strip_parent: true
 
   - id: utuimp-windows
     ids:
@@ -112,6 +109,9 @@ archives:
       - NOTICE
       - README*
       - CHANGELOG*
+      - src: dist-librespot/librespot-{{ .Os }}_{{ .Arch }}/*
+        dst: .
+        strip_parent: true
 
 nfpms:
   - id: arch
@@ -121,7 +121,7 @@ nfpms:
     homepage: https://github.com/tphx37/utuimp
     maintainer: tphx37 <121346185+tphx37@users.noreply.github.com>
     description: Universal terminal user interface media player
-    license: GPL-3.0-or-later AND MIT
+    license: GPL-3.0-or-later AND MIT AND MPL-2.0
     formats: [archlinux]
     dependencies:
       - glibc
@@ -130,6 +130,7 @@ nfpms:
       - gst-plugins-good
       - gst-libav
       - fontconfig
+      - alsa-lib
     contents:
       - src: flatpak/io.github.tphx37.utuimp.desktop
         dst: /usr/share/applications/io.github.tphx37.utuimp.desktop
@@ -139,6 +140,12 @@ nfpms:
         dst: /usr/share/licenses/utuimp/LICENSE
       - src: NOTICE
         dst: /usr/share/licenses/utuimp/NOTICE
+      - src: dist-librespot/librespot-linux_amd64/utuimp-librespot
+        dst: /usr/lib/utuimp/utuimp-librespot
+      - src: dist-librespot/librespot-linux_amd64/LICENSE-librespot
+        dst: /usr/share/licenses/utuimp/LICENSE-librespot
+      - src: dist-librespot/librespot-linux_amd64/NOTICE-librespot.html
+        dst: /usr/share/licenses/utuimp/NOTICE-librespot.html
 
 checksum:
   name_template: "checksums.txt"

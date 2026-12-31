@@ -810,9 +810,6 @@ func New(cfg *config.Config, prov provider.Provider, plyr player.Player, opts Op
 	if m.coverView && !m.coverPlain {
 		m.activePanel = m.lyricsPanelIdx() // the cover view opens on the lyrics
 	}
-	for _, line := range opts.InitialLogs {
-		m.appendLog(line)
-	}
 	if opts.Backend != "" {
 		m.appendLog("[engine] backend: " + opts.Backend)
 	}
@@ -1027,9 +1024,11 @@ func (m *Model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 				cmds = append(cmds, m.vizRelease())
 				break
 			}
-			began := time.Now()
-			m.vizStep()
-			framesLog.note("viz", time.Since(began), fmt.Sprintf("px%d", v.px))
+			if v.open || v.px > 1 {
+				began := time.Now()
+				m.vizStep()
+				framesLog.note("viz", time.Since(began), fmt.Sprintf("px%d", v.px))
+			}
 			cmds = append(cmds, vizTick(msg.gen, &v.due), m.vizRaw())
 		}
 
@@ -3889,16 +3888,7 @@ func (m *Model) moveQueueMiniCursor(delta int) {
 		m.queueMiniCursor += delta
 	}
 	m.queueMiniCursor = max(0, min(m.queueMiniCursor, n-1))
-	rows := max(1, m.panelHeight()-2)
-	if m.coverView {
-		rows = max(1, m.coverPanelHeight()-2)
-	}
-	margin := min(3, max(0, rows-1))
-	if m.queueMiniCursor < m.queueMiniOffset+margin {
-		m.queueMiniOffset = max(0, m.queueMiniCursor-margin)
-	} else if m.queueMiniCursor >= m.queueMiniOffset+rows-margin {
-		m.queueMiniOffset = min(max(0, n-rows), m.queueMiniCursor-rows+1+margin)
-	}
+	m.keepQueueCursorVisible(m.panelHeight()-queueHeaderRows(m.panelHeight()), n)
 }
 
 func (m *Model) scheduleSearch(query string) tea.Cmd {
@@ -4176,7 +4166,7 @@ func (m *Model) viewNow() tea.View {
 	switch {
 	case m.introStep != introDone:
 		content = m.renderIntro()
-	case m.viz != nil && m.viz.closing && m.viz.closeN <= 1:
+	case m.viz != nil && m.viz.closing && m.viz.px > 1 && m.viz.closeN <= 1:
 		// Keep the old cells until the first closing picture is above them.
 		content = m.renderVisualizer()
 	case m.vizOpen() && !m.viz.over:
@@ -4204,7 +4194,7 @@ func (m *Model) viewNow() tea.View {
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
-	v.BackgroundColor = m.vizBackground()
+	v.BackgroundColor = m.vizBackground(time.Now())
 	if v.BackgroundColor == nil && m.cfg.AMOLED {
 		v.BackgroundColor = color.RGBA{A: 255}
 	}
@@ -4360,8 +4350,9 @@ func (m *Model) renderMain() string {
 		if m.touchMode {
 			x, y := max(0, (m.width-lipgloss.Width(box))/2), max(0, (m.height-lipgloss.Height(box))/2)
 			if !m.linkOffer.loading && m.linkOffer.err == nil {
-				for i := range m.linkOffer.items {
-					m.addZone("link:item", x+1, y+4+i, lipgloss.Width(box)-2, 1, i)
+				start, end := m.linkOfferWindow()
+				for i := start; i < end; i++ {
+					m.addZone("link:item", x+1, y+4+i-start, lipgloss.Width(box)-2, 1, i)
 				}
 			}
 			m.addZone("link:close", x+1, y+lipgloss.Height(box)-2, lipgloss.Width(box)-2, 1)
@@ -4438,97 +4429,84 @@ func (m *Model) windowTitle() string {
 	return "utuimp"
 }
 
-// renderBoxLayout renders the full UI as rounded boxes, styled after the
-// terminal's own palette:
-//
-//	╭─ Now Playing ───────────────────────╮
-//	│  …track, progress line, controls…   │  (nowPlayingHeight rows)
-//	╰──────────────────────────── ♪ 72% ─╯
-//	╭─────────────────────────────────────╮
-//	│ Queue                               │  (panelH rows)
-//	╰─────────────────────────────────────╯
-//	  spc play/pause · n/p next/prev …       (status rows, unboxed)
-//
-// The focused box's border uses the accent colour.
 func (m *Model) renderBoxLayout() string {
 	m.lyricsP.m.SetBare(false)
 	w := m.width
-	inner := w - 2 // visual width between the │ border chars
+	contentW := max(1, w-4)
+	status := m.statusLines(contentW)
 	npH := m.nowPlayingHeight()
-	panelH := m.panelHeight()
-
-	// Any open panel (library, history, lyrics, …) takes the full width.
+	panelSpace := m.boxBodyRows(len(status)) - boxedSongRows(npH)
+	panelH := framedPanelRows(panelSpace)
+	framed := panelSpace >= 5
 	fullWidth := m.activePanel >= 0 || m.mode == modeSearch || m.mode == modeCommand || m.debugView
+	var rows []string
 
-	var sb strings.Builder
-
-	// ── Now Playing box ──
-	npFocused := !fullWidth
-	sb.WriteString(boxTop(w, i18n.T("Now Playing"), npFocused) + "\n")
-	for _, line := range m.nowPlayingLines(inner-2, npH) {
-		sb.WriteString(boxRow(line, w, npFocused) + "\n")
+	if npH > 0 {
+		rows = append(rows, boxTop(w, i18n.T("Now Playing"), !fullWidth))
+		var song []string
+		if npH < 9 {
+			song = m.compactSongLines(contentW, npH)
+		} else {
+			song = m.nowPlayingLines(contentW, npH)
+		}
+		for _, line := range song {
+			rows = append(rows, boxRow(line, w, !fullWidth))
+		}
+		rows = append(rows, boxBottom(w, m.volumeLabel(), !fullWidth))
 	}
-	sb.WriteString(boxBottom(w, m.volumeLabel(), npFocused) + "\n")
-
-	panelTopY := npH + 3
 	if m.touchMode {
-		panelH = max(1, panelH-m.touchRows())
-		sb.WriteString(m.renderTouchBar(w, npH+2) + "\n")
-		panelTopY += m.touchRows()
+		rows = append(rows, strings.Split(m.renderTouchBar(w, len(rows)), "\n")...)
+	}
+	panelTopY := len(rows)
+	if framed {
+		panelTopY++
 	}
 
-	// ── Panel box(es) ──
-	switch {
-	case fullWidth:
-		var lines []string
+	var lines []string
+	if panelH > 0 {
 		switch {
 		case m.debugView:
-			lines = m.debugLogLines(inner-2, panelH)
+			lines = m.debugLogLines(contentW, panelH)
 		case m.mode == modeSearch:
-			lines = m.searchLines(inner-2, panelH)
+			lines = m.searchLinesAt(contentW, panelH, 2, panelTopY)
 		case m.mode == modeCommand:
-			lines = m.commandLinesAt(inner-2, panelH, 2, panelTopY)
-		default:
+			lines = m.commandLinesAt(contentW, panelH, 2, panelTopY)
+		case m.activePanel >= 0:
 			p := m.panels[m.activePanel]
-			p.SetSize(inner-2, panelH)
+			p.SetSize(contentW, panelH)
 			lines = toLines(p.View(), panelH)
-		}
-		sb.WriteString(boxTop(w, i18n.T(""), true) + "\n")
-		for i := range panelH {
-			if m.mode == modeSearch && i >= 2 && i < panelH-2 {
-				m.addZone("search:row", 2, panelTopY+i, inner-2, 1, i-2)
-			} else if m.mode != modeSearch && m.mode != modeCommand {
-				m.addZone("panel:row", 2, panelTopY+i, inner-2, 1, i)
+			for i := range panelH {
+				m.addZone("panel:row", 2, panelTopY+i, contentW, 1, i)
 			}
-			sb.WriteString(boxRow(safeIdx(lines, i), w, true) + "\n")
-		}
-		sb.WriteString(boxBottom(w, "", true) + "\n")
-	case m.tvMode && !m.tvModeQueue:
-		tvLines := m.renderTVPanel(inner-2, panelH, 2, panelTopY)
-		sb.WriteString(boxTop(w, i18n.T("Remote"), true) + "\n")
-		for i := range panelH {
-			sb.WriteString(boxRow(safeIdx(tvLines, i), w, true) + "\n")
-		}
-		sb.WriteString(boxBottom(w, "", true) + "\n")
-	default:
-		qLines := m.queuePanelLinesAt(inner-2, panelH, 2, panelTopY)
-		sb.WriteString(boxTop(w, i18n.T(""), false) + "\n")
-		for i := range panelH {
-			sb.WriteString(boxRow(safeIdx(qLines, i), w, false) + "\n")
-		}
-		sb.WriteString(boxBottom(w, "", false) + "\n")
-	}
-
-	// ── Status rows (context/mode then playback), unboxed ──
-	status := m.statusLines(inner - 2)
-	for i, line := range status {
-		sb.WriteString("  " + padRight(line, w-2))
-		if i < len(status)-1 {
-			sb.WriteByte('\n')
+		case m.tvMode && !m.tvModeQueue:
+			lines = m.renderTVPanel(contentW, panelH, 2, panelTopY)
+		default:
+			lines = m.queuePanelLinesAt(contentW, panelH, 2, panelTopY)
 		}
 	}
-
-	return sb.String()
+	focused := fullWidth || (m.tvMode && !m.tvModeQueue)
+	if framed {
+		title := ""
+		if m.tvMode && !m.tvModeQueue && !fullWidth {
+			title = i18n.T("Remote")
+		}
+		rows = append(rows, boxTop(w, title, focused))
+	}
+	for i := range panelH {
+		line := safeIdx(lines, i)
+		if framed {
+			rows = append(rows, boxRow(line, w, focused))
+		} else {
+			rows = append(rows, "  "+padRight(line, w-2))
+		}
+	}
+	if framed {
+		rows = append(rows, boxBottom(w, "", focused))
+	}
+	for _, line := range status {
+		rows = append(rows, "  "+padRight(line, w-2))
+	}
+	return strings.Join(rows, "\n")
 }
 
 // volumeLabel is the volume indicator shown in the Now Playing box's bottom
@@ -4658,12 +4636,36 @@ func (m *Model) artModeActive() bool {
 }
 
 func (m *Model) nowPlayingHeight() int {
-	if !m.artModeActive() {
-		return 9
+	target := 9
+	if m.artModeActive() {
+		target = min(24, max(12, m.height-14))
 	}
-	// The art view trades panel rows for a bigger cover: grow with the
-	// terminal, but always leave the split panels a usable height.
-	return min(24, max(12, m.height-14))
+	if m.height == 0 {
+		return target
+	}
+	// Keep room for a framed panel with a usable list before spending
+	// rows on the player and its two borders.
+	available := m.boxBodyRows(len(m.statusLines(m.width-4))) - 10
+	return min(target, max(0, available-2))
+}
+
+func (m *Model) boxBodyRows(statusRows int) int {
+	return max(0, m.height-statusRows-m.touchRows())
+}
+
+func boxedSongRows(inner int) int {
+	if inner == 0 {
+		return 0
+	}
+	return inner + 2
+}
+
+// On very short screens, the two frame borders are better spent on content.
+func framedPanelRows(h int) int {
+	if h < 5 {
+		return h
+	}
+	return h - 2
 }
 
 // nowPlayingLines returns exactly h lines for the Now Playing section.
@@ -5050,7 +5052,7 @@ func (m *Model) nowPlayingTextLines(contentW, h int) []string {
 	}
 	progressInner := elapsedS + "  " + barStr + "  " + totalS
 	progressLine := centerStr(progressInner, contentW)
-	if !m.coverView {
+	if !m.coverView && m.nowPlayingHeight() >= 9 {
 		// Boxed mode: content starts at x=2, y=1; progressLine is row 4 (y=5).
 		pPad := max(0, (contentW-lipgloss.Width(progressInner))/2)
 		barX := 2 + pPad + lipgloss.Width(elapsedS) + 2
@@ -5063,7 +5065,7 @@ func (m *Model) nowPlayingTextLines(contentW, h int) []string {
 		// The buttons are a picture: their cells stay empty, bar the
 		// mark that tells where they are.
 		controls = centerStr(string(linesCtlMark)+strings.Repeat(" ", linesCtlCols-1), contentW)
-		if !m.coverView {
+		if !m.coverView && m.nowPlayingHeight() >= 9 {
 			cPad := max(0, (contentW-linesCtlCols)/2)
 			sliceW := linesCtlCols / 4
 			ctlIDs := [4]string{"ctl:repeat", "ctl:shuffle", "ctl:play", "ctl:fav"}
@@ -5071,7 +5073,7 @@ func (m *Model) nowPlayingTextLines(contentW, h int) []string {
 				m.addZone(id, 2+cPad+i*sliceW, 6, sliceW, 3)
 			}
 		}
-	} else if !m.coverView {
+	} else if !m.coverView && m.nowPlayingHeight() >= 9 {
 		m.registerControlsTextZones(2+max(0, (contentW-lipgloss.Width(ctlStr))/2), 7)
 	}
 
@@ -5194,6 +5196,31 @@ func (m *Model) queuePanelLines(w, h int) []string {
 	return m.queuePanelLinesAt(w, h, 2, 0)
 }
 
+func queueHeaderRows(h int) int {
+	if h < 2 {
+		return 0
+	}
+	if h < 5 {
+		return 1
+	}
+	return 2
+}
+
+func (m *Model) keepQueueCursorVisible(rows, total int) {
+	maxOffset := max(0, total-rows)
+	m.queueMiniOffset = min(m.queueMiniOffset, maxOffset)
+	cur := m.queueMiniCursor
+	if cur < 0 || m.queueMiniHover || rows <= 0 {
+		return
+	}
+	margin := min(3, (rows-1)/2)
+	if cur < m.queueMiniOffset+margin {
+		m.queueMiniOffset = max(0, cur-margin)
+	} else if cur >= m.queueMiniOffset+rows-margin {
+		m.queueMiniOffset = min(maxOffset, cur-rows+1+margin)
+	}
+}
+
 func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 	total := len(m.queue.m.Tracks())
 
@@ -5214,20 +5241,9 @@ func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 	tracks := m.queue.m.Tracks()
 	playingIdx := playingQueueIdx(tracks, m.playerState.Track)
 
-	// header + sep occupy 2 lines; remaining rows hold track entries.
-	visibleRows := max(0, h-2)
-	maxOffset := max(0, len(tracks)-visibleRows)
-	if (m.touchMode || m.tvMode) && m.queueMiniCursor >= 0 && !m.queueMiniHover && visibleRows > 0 {
-		margin := min(3, max(0, visibleRows-1))
-		if m.queueMiniCursor < m.queueMiniOffset+margin {
-			m.queueMiniOffset = max(0, m.queueMiniCursor-margin)
-		} else if m.queueMiniCursor >= m.queueMiniOffset+visibleRows-margin {
-			m.queueMiniOffset = min(maxOffset, m.queueMiniCursor-visibleRows+1+margin)
-		}
-	}
-	if m.queueMiniOffset > maxOffset {
-		m.queueMiniOffset = maxOffset
-	}
+	headerRows := queueHeaderRows(h)
+	visibleRows := max(0, h-headerRows)
+	m.keepQueueCursorVisible(visibleRows, total)
 
 	var trackLines []string
 	switch {
@@ -5243,7 +5259,10 @@ func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 			trackLines = trackLines[:visibleRows]
 		}
 	case !m.touchMode && !m.tvMode:
-		for i, t := range tracks {
+		end := min(len(tracks), m.queueMiniOffset+visibleRows)
+		for i := m.queueMiniOffset; i < end; i++ {
+			t := tracks[i]
+			m.addZone("queue:item", originX, originY+headerRows+i-m.queueMiniOffset, w, 1, i)
 			idx := fmt.Sprintf("%*d. ", indexW, i+1)
 			label := views.TrackLabel(t)
 			if i == m.queueMiniCursor {
@@ -5265,15 +5284,11 @@ func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 				trackLines = append(trackLines, numStr+styles.QueueItem.Render(line))
 			}
 		}
-		trackLines = trackLines[m.queueMiniOffset:]
-		if len(trackLines) > visibleRows {
-			trackLines = trackLines[:visibleRows]
-		}
 	default:
 		end := min(len(tracks), m.queueMiniOffset+visibleRows)
 		for rowOff, i := 0, m.queueMiniOffset; i < end; rowOff, i = rowOff+1, i+1 {
 			t := tracks[i]
-			rowY := originY + 2 + rowOff
+			rowY := originY + headerRows + rowOff
 			hovered := m.isHovered("queue:item") && m.mouse.hoverY == rowY
 			m.addZone("queue:item", originX, rowY, w, 1, i)
 
@@ -5297,7 +5312,8 @@ func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 		}
 	}
 
-	result := append([]string{headerLabel, sep}, trackLines...)
+	result := []string{headerLabel, sep}[:headerRows]
+	result = append(result, trackLines...)
 	for len(result) < h {
 		result = append(result, "")
 	}
@@ -5305,6 +5321,21 @@ func (m *Model) queuePanelLinesAt(w, h, originX, originY int) []string {
 }
 
 // searchLines renders the search popup inline (full-width in the split area).
+func (m *Model) searchLinesAt(contentW, h, x, y int) []string {
+	first, footer := searchListSpace(h)
+	for i := first; i < h-footer; i++ {
+		m.addZone("search:row", x, y+i, contentW, 1, i-first)
+	}
+	return m.searchLines(contentW, h)
+}
+
+func searchListSpace(h int) (before, after int) {
+	if h >= 7 {
+		return 2, 2
+	}
+	return 1, 0
+}
+
 func (m *Model) searchLines(contentW, h int) []string {
 	accent := lipgloss.NewStyle().Foreground(styles.ColorAccent)
 	muted := lipgloss.NewStyle().Foreground(styles.ColorMuted)
@@ -5319,8 +5350,8 @@ func (m *Model) searchLines(contentW, h int) []string {
 	inputLine := accent.Render("/") + "  " + before + cursor + after
 	sep := muted.Render(strings.Repeat("─", contentW))
 
-	// Reserve input(1) + sep(1) + footerSep(1) + footer(1) = 4 lines.
-	listH := max(1, h-4)
+	first, footerRows := searchListSpace(h)
+	listH := max(0, h-first-footerRows)
 	m.search.SetSize(contentW, listH)
 	listView := m.search.View()
 	if m.serviceKey == "radio" && m.searchQuery == "" {
@@ -5367,8 +5398,11 @@ func (m *Model) searchLines(contentW, h int) []string {
 	if m.tvMode || m.touchMode {
 		footer = ""
 	}
-	result := append([]string{inputLine, sep}, listLines...)
-	result = append(result, footerSep, footer)
+	result := []string{inputLine, sep}[:first]
+	result = append(result, listLines...)
+	if footerRows > 0 {
+		result = append(result, footerSep, footer)
+	}
 	for len(result) < h {
 		result = append(result, "")
 	}
@@ -5583,8 +5617,18 @@ func (m *Model) commandLines(_ int, h int) []string {
 	sep := muted.Render(strings.Repeat("─", 8))
 
 	suggs := m.commandSuggestions()
+	headerRows := []string{"", header, sep, ""}
+	if h < 8 {
+		headerRows = []string{header}
+	}
+	if h < 3 {
+		headerRows = nil
+	}
+	visible := max(0, h-len(headerRows))
+	first := min(max(0, m.cmdSuggIdx-visible+1), max(0, len(suggs)-visible))
 	var rows []string
-	for i, c := range suggs {
+	for i := first; i < min(first+visible, len(suggs)); i++ {
+		c := suggs[i]
 		cursor := "  "
 		nameStyle := styles.QueueItem
 		descStyle := muted
@@ -5601,7 +5645,7 @@ func (m *Model) commandLines(_ int, h int) []string {
 		rows = []string{"  " + muted.Render(i18n.T("no matching commands"))}
 	}
 
-	result := append([]string{"", header, sep, ""}, rows...)
+	result := slices.Concat(headerRows, rows)
 	for len(result) < h {
 		result = append(result, "")
 	}
@@ -5612,7 +5656,13 @@ func (m *Model) commandLines(_ int, h int) []string {
 // each already wrapped to fit width w. The count varies with terminal width,
 // so panelHeight consults it rather than assuming a fixed two rows.
 func (m *Model) statusLines(w int) []string {
-	return m.hintsSlide(m.statusLinesFull(w), w)
+	lines := m.statusLinesFull(w)
+	return m.hintsSlide(lines[:min(m.statusRowLimit(), len(lines))], w)
+}
+
+// Keep the player's contents usable when narrow hints wrap onto many rows.
+func (m *Model) statusRowLimit() int {
+	return max(1, m.height-m.touchRows()-12)
 }
 
 // statusLinesFull is the status rows as they are when they show.
@@ -5742,8 +5792,8 @@ func (m *Model) panelHeight() int {
 	if m.coverView {
 		return m.coverPanelHeight()
 	}
-	fixedOverhead := 4 + m.nowPlayingHeight() + len(m.statusLines(m.width-4))
-	return max(3, m.height-fixedOverhead)
+	body := m.boxBodyRows(len(m.statusLines(m.width - 4)))
+	return framedPanelRows(body - boxedSongRows(m.nowPlayingHeight()))
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -6005,22 +6055,18 @@ func (m *Model) handlePlaylistPickerKey(k string) tea.Cmd {
 // window, keeping the cursor roughly centred.
 func (m *Model) pickerWindow() (start, end int) {
 	n := len(m.playlistPickerItems) + 1 // and "new playlist"
-	visible := min(pickerMaxVisible, n)
-	if m.touchMode {
-		visible = min(visible, max(1, m.height-10))
-	}
-	start = max(0, m.playlistPickerCursor-visible/2)
-	end = start + visible
-	if end > n {
-		end = n
-		start = max(0, end-visible)
-	}
-	return
+	return itemWindow(n, m.playlistPickerCursor, min(pickerMaxVisible, m.height-8-m.touchRows()))
+}
+
+func itemWindow(count, cursor, capacity int) (start, end int) {
+	visible := min(count, max(1, capacity))
+	start = min(max(0, cursor-visible/2), count-visible)
+	return start, start + visible
 }
 
 // renderPlaylistPickerModal renders the centered "Add to playlist" modal.
 func (m *Model) renderPlaylistPickerModal() string {
-	innerW := min(52, max(20, m.width-10))
+	innerW := min(52, max(1, m.width-6))
 	sep := styles.QueueItemMuted.Render(strings.Repeat("─", innerW))
 
 	var lines []string

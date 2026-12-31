@@ -60,10 +60,10 @@ requests. Its log is `~/.cache/utuimp/librespot.log` on Linux; the errors
 at the same time as the 403 match this problem. Other restrictions can
 also produce a 403.
 
-An [upstream fix](https://github.com/librespot-org/librespot/pull/1870)
-is available but has not yet been released. Until a release containing it
-is available, a Linux user can build the tested revision (requires Git,
-Rust, Cargo, a C compiler, pkg-config and ALSA development headers):
+The 5.0 release archives bundle the tested revision of the
+[upstream fix](https://github.com/librespot-org/librespot/pull/1870).
+For source builds or packages without the companion, Linux users can build it
+with Git, Rust, Cargo, a C compiler, pkg-config and ALSA development headers:
 
 ```sh
 git clone https://github.com/stefanbd/librespot.git

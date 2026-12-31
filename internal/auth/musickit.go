@@ -60,20 +60,10 @@ func LoginWithStatus(cfg *config.Config, report func(string)) error {
 			report(s)
 		}
 	}
-	if err := ResolveDeveloperToken(cfg); err != nil && cfg.AppleDeveloperToken == "" {
+	if err := ResolveDeveloperToken(cfg); err != nil {
 		return err
 	}
 
-	if cfg.AppleDeveloperToken == "" {
-		return errors.New(`apple developer token is not set.
-
-To get one:
-  1. Go to https://developer.apple.com/account/resources/authkeys/list
-  2. Create a key with "MusicKit" capability
-  3. Download the .p8 key file
-  4. Run: go run ./scripts/gen-devtoken with the required env vars
-  5. Set apple_developer_token in the utuimp config file (see utuimp --help for its platform path)`)
-	}
 	if problem := appleDeveloperTokenProblem(cfg.AppleDeveloperToken); problem != "" {
 		return fmt.Errorf("invalid Apple Music developer token: %s. Set apple_developer_token to a valid MusicKit token", problem)
 	}

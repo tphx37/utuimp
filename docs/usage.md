@@ -73,6 +73,10 @@ one side, the lyrics fading in and out on the other. `y` hides the lyrics,
 and the song and its controls take their place next to the cover. `v` again
 returns to the boxed view.
 
+In short windows, the queue and open panels get space before the cover art
+and expanded hints. When the keyboard Cover View stacks vertically, lyrics
+appear above the player, and `q` brings the queue into view.
+
 utuimp remembers the view, and whether the lyrics are hidden, for every tab.
 `"layout": "cover"` in the config starts in the cover view.
 

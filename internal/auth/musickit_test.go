@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -88,8 +87,6 @@ func postToken(port int, states <-chan string, token string) {
 // --- Login error cases ---
 
 func TestLogin_MissingDeveloperToken(t *testing.T) {
-	// A token cached by an earlier test would (rightly) be used; start clean.
-	_ = os.Remove(cachePath())
 	cfg := &config.Config{
 		AppleDeveloperToken: "",
 		AuthPort:            17777,

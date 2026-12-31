@@ -226,6 +226,9 @@ func runTUI(_ *cobra.Command, _ []string) error {
 	if themeErr != nil && debug {
 		fmt.Fprintf(os.Stderr, "debug: theme: %v (falling back to default)\n", themeErr)
 	}
+	if cfg.Theme != "" && theme == styles.SystemTheme() {
+		cfg.Theme = "system"
+	}
 	if styles.DetectConsole() {
 		// The Linux console (no desktop): its own palette, glyphs and
 		// colour handling, see styles.ConsoleText.

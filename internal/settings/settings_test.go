@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -100,6 +102,34 @@ func findItem(t *testing.T, key string) Item {
 	}
 	t.Fatalf("no item %q", key)
 	return Item{}
+}
+
+func TestDiscordRequiresCurrentOptIn(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"discord_rpc":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discord := findItem(t, "integrations.discord")
+	if got := discord.Get(cfg); got != Off {
+		t.Fatalf("legacy setting enabled Discord: %q", got)
+	}
+	for _, value := range []string{On, Off} {
+		discord.Set(cfg, value)
+		if err := cfg.Save(""); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = config.Load(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := discord.Get(cfg); got != value {
+			t.Fatalf("saved Discord setting = %q, want %q", got, value)
+		}
+	}
 }
 
 // The settings added for playback, the interface, the lyrics and the

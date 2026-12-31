@@ -39,16 +39,8 @@ func startAppleEngine(cfg *config.Config, send func(tea.Msg), env *engineEnv, id
 	}
 
 	status(i18n.T("Preparing Apple Music…"))
-	tokenErr := auth.ResolveDeveloperToken(cfg)
 	lastfm.ApplyEmbedded(cfg)
-	for _, msg := range auth.BrokerLogs() {
-		send(tui.DebugLogMsg(msg))
-	}
-	if cfg.AppleDeveloperToken == "" {
-		err := fmt.Errorf("apple developer token not set (set apple_developer_token in the config)")
-		if tokenErr != nil {
-			err = tokenErr
-		}
+	if err := auth.ResolveDeveloperToken(cfg); err != nil {
 		send(tui.InitErrMsg{Err: err})
 		return
 	}
@@ -62,6 +54,10 @@ func startAppleEngine(cfg *config.Config, send func(tea.Msg), env *engineEnv, id
 			cfg.AppleUserToken = ""
 			saveCfg("config")
 		case auth.DeveloperTokenRejected:
+			if !auth.BuiltIn() {
+				send(tui.InitErrMsg{Err: auth.ErrOwnDeveloperTokenRejected})
+				return
+			}
 			devTokenRejected = true
 			res := updater.UpdateNow(version.Version, true, status)
 			if res.Outcome == updater.OutcomeInstalled {

@@ -22,8 +22,6 @@ type Options struct {
 	// the scan produced no tracks at all, because an empty library otherwise
 	// looks identical to a mistyped path.
 	ScanNotice string
-	// InitialLogs pre-populates the debug log on launch (e.g. broker token fetch logs).
-	InitialLogs []string
 	// HistoryName names the play-history file (per service); "" = "history".
 	HistoryName string
 	// EmptyQueueHint replaces "Queue is empty" (e.g. where local music goes).

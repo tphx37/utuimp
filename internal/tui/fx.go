@@ -213,19 +213,18 @@ func (m *Model) fxRects(cells [][]uiCell, w, h int) (song, panel fxRect, ok bool
 		panel, ok = fxPanel(cells, nph+2, 0)
 		return song.clip(w, h), panel, ok
 	}
-	leftW, _, ch := m.coverDims()
-	top, _ := coverPads(max(6, m.height-len(m.coverStatusLines())))
+	f := m.coverFrame(len(m.coverStatusLines()))
 	switch {
-	case leftW == 0:
-		song = fxRect{0, top, w, top + coverTextRows}
+	case f.left == 0:
+		song = fxRect{0, f.songY, w, f.songY + f.songH}
 	case !m.coverPlain:
-		song = fxRect{0, top, leftW, top + ch}
+		song = fxRect{0, f.top, f.left, f.top + f.panelH}
 	case !m.coverPanelFramed():
-		song = fxRect{leftW + 1, top, w, top + ch}
+		song = fxRect{f.left + 1, f.top, w, f.top + f.panelH}
 	}
-	panel, ok = fxPanel(cells, 0, leftW) // not the cover's placeholder frame
-	if !ok && leftW > 0 && !m.coverPlain {
-		panel = fxRect{leftW + 1, top, w, top + ch} // the lyrics' side
+	panel, ok = fxPanel(cells, f.panelY, f.left) // not the cover's placeholder frame
+	if !ok && f.left > 0 && !m.coverPlain {
+		panel = fxRect{f.left + 1, f.panelY, w, f.panelY + f.panelH}
 	}
 	return song.clip(w, h), panel.clip(w, h), ok
 }

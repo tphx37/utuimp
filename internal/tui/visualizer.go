@@ -17,6 +17,7 @@ import (
 	"github.com/tphx37/utuimp/internal/i18n"
 	"github.com/tphx37/utuimp/internal/player/tap"
 	"github.com/tphx37/utuimp/internal/tui/art"
+	"github.com/tphx37/utuimp/internal/tui/styles"
 )
 
 // The visualizer takes the whole terminal: no tabs, no hints, only the
@@ -237,7 +238,9 @@ type visualizer struct {
 	con     *vizCon   // its palette and colour tables
 	rawSeq  string    // a palette sequence waiting to be sent
 	texts   []vizText // lines of text laid over the picture (the intro's logo)
-	edge    [3]uint8  // the picture's colour along its edges (see edgeColour)
+
+	marginBase  color.RGBA // background before opening the visualizer
+	marginStart float64    // darkness at the start of the current transition
 
 	// strength scales how hard the picture moves (1 = full swing): the
 	// shake, the push and turn of a beat, how fast the clock runs, the
@@ -328,9 +331,19 @@ func (m *Model) openVisualizer() tea.Cmd {
 	v.strengthTo, v.backdropK, v.backdropWas = v.strength, 1, ""
 	v.bright = m.cfg.VizBrightness()
 	v.backdrop = m.cfg.VisualizerBackground
+	now := time.Now()
+	marginStart := 1.0
+	if m.fxLevel() > 0 {
+		marginStart = 0
+		if v.closing {
+			marginStart = v.marginDarkness(now)
+		}
+	}
+	_, v.marginBase, _ = styles.ScreenColors()
+	v.marginStart = marginStart
 	v.open, v.closing, v.fade = true, false, nil
 	v.gen++
-	v.last = time.Now()
+	v.last = now
 	v.hintUntil = v.last.Add(vizHintFor)
 	v.openedAt = v.last
 	v.labelUntil = time.Time{}
@@ -492,12 +505,17 @@ func (m *Model) closeVisualizer() tea.Cmd {
 		// rules draw themselves in.
 		m.lines.boxes, m.lines.rules, m.lines.boxGeo = nil, nil, nil
 	}
-	if v.px > 1 && !v.console && m.fxLevel() > 0 && len(v.out) > 0 {
-		// As a picture it closes the way it opened, back into the middle
-		// of the screen, over the interface coming back under it; its
-		// clock goes on until it has (see vizRelease).
-		v.closing, v.closedAt = true, time.Now()
-		return nil
+	if !v.console && m.fxLevel() > 0 && len(v.out) > 0 {
+		now := time.Now()
+		darkness := v.marginDarkness(now)
+		hasMarginFade := darkness > 0 && v.marginBase != (color.RGBA{A: 255})
+		if v.px > 1 || hasMarginFade {
+			// The picture shrinks over the player. In cell mode the
+			// player returns immediately and only the padding fades out.
+			v.marginStart = darkness
+			v.closing, v.closedAt = true, now
+			return nil
+		}
 	}
 	return m.vizRelease()
 }
@@ -834,7 +852,9 @@ func (v *visualizer) finishFrame(m *Model, now time.Time, dt float64) {
 			v.out[i] = v.out[i].mul(k)
 		}
 	}
-	v.edge = v.edgeColour()
+	if !v.console {
+		v.featherEdges(v.marginColor(now))
+	}
 	v.fb, v.prev = v.prev, v.fb
 	if !v.over {
 		v.alpha = nil
@@ -1457,43 +1477,58 @@ func (v *visualizer) resize(w, h int) {
 	v.glowA, v.glowB = make([]vcol, g), make([]vcol, g)
 }
 
-// edgeColour is the mean colour of the picture's outermost cells. The
-// terminal's background is set to it while the visualizer is open: many
-// terminals keep a margin around the cells (kitty's window_padding_width)
-// that is painted in that colour, and nothing else can be drawn there. So
-// the margin carries the picture on instead of framing it.
-func (v *visualizer) edgeColour() [3]uint8 {
-	w, h2 := v.w, v.h2
-	var s vcol
-	n := 0.0
-	add := func(x, y int) {
-		s = s.add(v.out[y*w+x])
-		n++
+// featherEdges fades the outer pixels into the same colour as the terminal
+// padding. The band is about the same physical width on all four sides.
+func (v *visualizer) featherEdges(bg color.RGBA) {
+	// Invert the output tone curve so the scene edges match the terminal's
+	// RGB background even while it is fading.
+	linear := func(c uint8) float64 {
+		return -math.Log1p(-float64(c)*0.75/255) / 1.4
 	}
-	for x := range w {
-		add(x, 0)
-		add(x, 1)
-		add(x, h2-2)
-		add(x, h2-1)
+	matte := vcol{linear(bg.R), linear(bg.G), linear(bg.B)}
+	w, h := v.w, v.h2
+	spanX := min(2*max(1, v.px), w/2)
+	spanY := min(2*max(1, v.px), h/2)
+	for y := range h {
+		row := v.out[y*w : (y+1)*w]
+		dy := min(y, h-1-y)
+		if dy < spanY {
+			ky := smooth(0, float64(spanY), float64(dy))
+			for x := range row {
+				dx := min(x, w-1-x)
+				kx := smooth(0, float64(max(spanX, 1)), float64(dx))
+				row[x] = matte.mix(row[x], kx*ky)
+			}
+		} else {
+			for x := range spanX {
+				kx := smooth(0, float64(spanX), float64(x))
+				row[x] = matte.mix(row[x], kx)
+				row[w-1-x] = matte.mix(row[w-1-x], kx)
+			}
+		}
 	}
-	for y := 2; y < h2-2; y++ {
-		add(0, y)
-		add(w-1, y)
-	}
-	if n == 0 {
-		return [3]uint8{}
-	}
-	return toByte3(s.mul(1 / n))
 }
 
-// vizBackground is what the terminal's background is set to while the
-// visualizer is open (see edgeColour); nil gives the terminal its own back.
-func (m *Model) vizBackground() color.Color {
-	if !m.vizOpen() || m.viz.console || m.viz.over || len(m.viz.out) == 0 {
-		return nil // the terminal's own while it opens over the interface
+func (v *visualizer) marginDarkness(now time.Time) float64 {
+	if v.closing {
+		return v.marginStart * (1 - smooth(0, vizCloseFor, now.Sub(v.closedAt).Seconds()))
 	}
-	e := m.viz.edge
-	return color.RGBA{R: e[0], G: e[1], B: e[2], A: 255}
+	return v.marginStart + (1-v.marginStart)*smooth(0, vizOpenFor, now.Sub(v.openedAt).Seconds())
+}
+
+func (v *visualizer) marginColor(now time.Time) color.RGBA {
+	bg := v.marginBase
+	rgb := scale3([3]uint8{bg.R, bg.G, bg.B}, 1-v.marginDarkness(now))
+	return color.RGBA{R: rgb[0], G: rgb[1], B: rgb[2], A: 255}
+}
+
+// Only the open and close transitions change the terminal padding.
+func (m *Model) vizBackground(now time.Time) color.Color {
+	v := m.viz
+	if v == nil || (!v.open && !v.closing) || v.console || len(v.out) == 0 || v.marginDarkness(now) == 0 {
+		return nil
+	}
+	return v.marginColor(now)
 }
 
 // renderVisualizer is the whole screen while the visualizer is open.

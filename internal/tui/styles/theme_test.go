@@ -41,13 +41,13 @@ func TestLoadTheme_Default(t *testing.T) {
 	}
 }
 
-func TestLoadTheme_ClassicIsOldDefault(t *testing.T) {
-	theme, err := styles.LoadTheme("classic", "/tmp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if theme.Primary != styles.DefaultTheme().Primary {
-		t.Errorf("classic primary = %q, want %q", theme.Primary, styles.DefaultTheme().Primary)
+func TestLoadTheme_RetiredThemesUseSystem(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"classic", "dracula", "nord"} {
+		theme, err := styles.LoadTheme(name, dir)
+		if err != nil || theme != styles.SystemTheme() {
+			t.Errorf("%s: expected system theme, got %v, %v", name, theme, err)
+		}
 	}
 }
 
@@ -65,7 +65,7 @@ func TestSystemThemeUsesTerminalPalette(t *testing.T) {
 
 func TestLoadTheme_BuiltInsHaveDistinctColors(t *testing.T) {
 	def := styles.DefaultTheme()
-	for _, name := range []string{"dracula", "gruvbox", "nord"} {
+	for _, name := range []string{"gruvbox", "mono"} {
 		theme, _ := styles.LoadTheme(name, "/tmp")
 		if theme.Primary == def.Primary {
 			t.Errorf("theme %q has same Primary as default; expected distinct color", name)
@@ -85,11 +85,11 @@ func TestLoadTheme_Custom(t *testing.T) {
 	custom.Bear = "#00ff00"
 
 	data, _ := json.Marshal(custom)
-	if err := os.WriteFile(filepath.Join(themesDir, "mycolor.json"), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(themesDir, "nord.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	theme, err := styles.LoadTheme("mycolor", dir)
+	theme, err := styles.LoadTheme("nord", dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -169,12 +169,12 @@ func TestApply_NoPanic(t *testing.T) {
 func TestApply_ChangesColors(t *testing.T) {
 	orig := styles.ColorPrimary
 
-	styles.Apply(styles.DraculaTheme())
+	styles.Apply(styles.GruvboxTheme())
 	if styles.ColorPrimary == orig {
-		t.Error("expected ColorPrimary to change after Apply(DraculaTheme)")
+		t.Error("expected ColorPrimary to change after Apply(GruvboxTheme)")
 	}
-	if !strings.EqualFold(styles.ColorHex(styles.ColorPrimary), styles.DraculaTheme().Primary) {
-		t.Errorf("expected ColorPrimary %q, got %q", styles.DraculaTheme().Primary, styles.ColorHex(styles.ColorPrimary))
+	if !strings.EqualFold(styles.ColorHex(styles.ColorPrimary), styles.GruvboxTheme().Primary) {
+		t.Errorf("expected ColorPrimary %q, got %q", styles.GruvboxTheme().Primary, styles.ColorHex(styles.ColorPrimary))
 	}
 
 	// Restore.
@@ -185,8 +185,8 @@ func TestApply_ChangesColors(t *testing.T) {
 }
 
 func TestApply_UpdatesProgressGradStops(t *testing.T) {
-	styles.Apply(styles.DraculaTheme())
-	d := styles.DraculaTheme()
+	styles.Apply(styles.GruvboxTheme())
+	d := styles.GruvboxTheme()
 	if !strings.EqualFold(styles.ColorHex(styles.ProgressGradStops[0]), d.Progress) {
 		t.Errorf("ProgressGradStops[0] = %q, want %q", styles.ColorHex(styles.ProgressGradStops[0]), d.Progress)
 	}
@@ -194,8 +194,8 @@ func TestApply_UpdatesProgressGradStops(t *testing.T) {
 }
 
 func TestApply_UpdatesGlowPalette(t *testing.T) {
-	styles.Apply(styles.NordTheme())
-	n := styles.NordTheme()
+	styles.Apply(styles.MonoTheme())
+	n := styles.MonoTheme()
 	if !strings.EqualFold(styles.ColorHex(styles.GlowPalette[0]), n.GlowPalette[0]) {
 		t.Errorf("GlowPalette[0] = %q, want %q", styles.ColorHex(styles.GlowPalette[0]), n.GlowPalette[0])
 	}

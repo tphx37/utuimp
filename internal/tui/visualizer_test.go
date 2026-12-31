@@ -15,7 +15,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/tphx37/utuimp/internal/config"
+	"github.com/tphx37/utuimp/internal/gfx"
 	"github.com/tphx37/utuimp/internal/player/tap"
+	"github.com/tphx37/utuimp/internal/tui/styles"
 )
 
 // fakeTap feeds a bass kick, a chord and some noise, like music would.
@@ -526,33 +529,100 @@ func TestVisualizer_InfoLine(t *testing.T) {
 	}
 }
 
-// The terminal's own margin (kitty's window_padding_width, say) takes the
-// colour of the picture's edges while the visualizer is open, so it doesn't
-// frame the picture; when it closes the terminal gets its background back.
-func TestVisualizer_MarginTakesThePicturesColour(t *testing.T) {
+func TestVisualizer_MarginStaysBlackWhileOpen(t *testing.T) {
 	fakeTap(t)
 	m := vizModel(t)
+	m.noAnim = true
 	if m.View().BackgroundColor != nil {
 		t.Fatal("the background must be left alone while the visualizer is closed")
 	}
 	m.openVisualizer()
 	m.Update(tea.RawMsg{Msg: "test"})
-	for range 10 {
+	for frame := range 12 {
 		m.viz.last = time.Now().Add(-screenFrame)
 		m.vizStep()
-	}
-	bg := m.View().BackgroundColor
-	if bg == nil {
-		t.Fatal("the visualizer should set the terminal's background")
-	}
-	r, g, b, _ := bg.RGBA()
-	e := m.viz.edge
-	if uint8(r>>8) != e[0] || uint8(g>>8) != e[1] || uint8(b>>8) != e[2] { //nolint:gosec // 16-bit channels: their top byte
-		t.Errorf("background %v, want the edge colour %v", bg, e)
+		if bg := m.View().BackgroundColor; bg != (color.RGBA{A: 255}) {
+			t.Fatalf("frame %d: padding colour = %v, want black", frame, bg)
+		}
 	}
 	m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.View().BackgroundColor != nil {
 		t.Error("esc should give the terminal its background back")
+	}
+}
+
+func TestVisualizer_MarginFadesWithTerminalBackground(t *testing.T) {
+	oldBG, oldDetect := styles.TermBg, gfxDetect
+	bg := color.RGBA{R: 80, G: 100, B: 120, A: 255}
+	styles.TermBg = bg
+	gfxDetect = func(string) gfx.Mode { return gfx.Off }
+	t.Cleanup(func() { styles.TermBg, gfxDetect = oldBG, oldDetect })
+
+	m := vizModel(t)
+	m.cfg.UIMotion = config.MotionCalm
+	m.noAnim = false
+	m.openVisualizer()
+	v := m.viz
+	if v.marginBase != bg || m.vizBackground(v.openedAt) != nil {
+		t.Fatal("opening should begin at the terminal's own background")
+	}
+	midOpen := v.openedAt.Add(time.Duration(vizOpenFor * 0.5 * float64(time.Second)))
+	mid := color.RGBA{R: 40, G: 50, B: 60, A: 255}
+	if got := m.vizBackground(midOpen); got != mid {
+		t.Errorf("half open: got %v, want %v", got, mid)
+	}
+	if got := m.vizBackground(midOpen.Add(time.Second)); got != (color.RGBA{A: 255}) {
+		t.Errorf("open: got %v, want black", got)
+	}
+
+	// Interrupt opening. Closing should start at the current shade.
+	v.openedAt = time.Now().Add(-time.Duration(vizOpenFor * 0.5 * float64(time.Second)))
+	if cmd := m.closeVisualizer(); cmd != nil || !v.closing || v.open {
+		t.Fatal("closing in cell mode should keep the padding transition alive")
+	}
+	if got := v.marginColor(v.closedAt); got.R < 38 || got.R > 40 {
+		t.Errorf("close jumped from the mid-open shade: %v", got)
+	}
+	if got := v.marginColor(v.closedAt.Add(250 * time.Millisecond)); got.R < 58 || got.R > 60 {
+		t.Errorf("half closed: got %v, want a shade near (60, 75, 90)", got)
+	}
+	if strings.Contains(ansi.Strip(m.View().Content), "esc  exit") {
+		t.Error("the player should return while the padding is still fading")
+	}
+	v.closedAt = time.Now().Add(-time.Second)
+	m.Update(vizTickMsg{v.gen})
+	m.Update(tea.RawMsg{Msg: "frame sent"})
+	if m.View().BackgroundColor != nil {
+		t.Error("the terminal background should be restored after closing")
+	}
+}
+
+func TestVisualizer_FeatheredEdgesMatchThePadding(t *testing.T) {
+	for _, scale := range []int{1, 3} {
+		v := newVisualizer()
+		v.px = scale
+		v.resize(20, 12)
+		col := vcol{1, 0.6, 0.2}
+		for i := range v.out {
+			v.out[i] = col
+		}
+		v.featherEdges(color.RGBA{A: 255})
+		mid := v.h2 / 2 * v.w
+		for _, pixel := range []int{0, v.w / 2, mid, mid + v.w - 1, len(v.out) - 1} {
+			if v.out[pixel] != (vcol{}) {
+				t.Errorf("scale %d: edge pixel %d is %v, want black", scale, pixel, v.out[pixel])
+			}
+		}
+		if fade := v.out[mid+scale]; fade.r <= 0 || fade.r >= col.r {
+			t.Errorf("scale %d: expected a gradient near the edge, got %v", scale, fade)
+		}
+		if centre := v.out[mid+v.w/2]; centre != col {
+			t.Errorf("scale %d: center colour changed to %v", scale, centre)
+		}
+		v.featherEdges(color.RGBA{R: 40, G: 48, B: 60, A: 255})
+		if got := toByte3(v.out[0]); got != ([3]uint8{40, 48, 60}) {
+			t.Errorf("scale %d: edge pixel %v does not match the fading padding", scale, got)
+		}
 	}
 }
 

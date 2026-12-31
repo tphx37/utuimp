@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build
         required: true
-        default: v4.0.1
+        default: v5.0.0
   push:
     tags: ["v*"]
 
@@ -15,13 +15,39 @@ permissions:
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  UTUIMP_TOKEN_URL: ${{ secrets.UTUIMP_TOKEN_URL }}
-  UTUIMP_CLIENT_KEY: ${{ secrets.UTUIMP_CLIENT_KEY }}
-  LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-  LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
 
 jobs:
+  librespot:
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, platform: linux_amd64}
+          - {runner: windows-latest, target: x86_64-pc-windows-msvc, platform: windows_amd64}
+          - {runner: macos-latest, target: aarch64-apple-darwin, platform: darwin_arm64}
+          - {runner: macos-latest, target: x86_64-apple-darwin, platform: darwin_amd64}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - name: Install the dependency license reporter
+        run: cargo install --locked --version 0.8.2 cargo-about
+      - name: Build the pinned librespot companion
+        shell: bash
+        run: bash scripts/build-librespot.sh "${{ matrix.target }}" dist-librespot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: librespot-${{ matrix.platform }}
+          path: dist-librespot/
+          if-no-files-found: error
+
   darwin:
+    needs: librespot
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +56,18 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: librespot-darwin_*
+          path: dist-librespot
+      - run: chmod 755 dist-librespot/librespot-darwin_*/utuimp-librespot
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
           args: release --clean --skip=publish,validate,nfpm
         env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
           UTUIMP_SKIP_LINUX: "1"
           UTUIMP_SKIP_WINDOWS: "1"
       - run: mkdir dist-darwin && cp dist/*darwin*.tar.gz dist-darwin/
@@ -61,11 +94,22 @@ jobs:
         with:
           name: dist-darwin
           path: dist-darwin
+      - uses: actions/download-artifact@v4
+        with:
+          name: librespot-linux_amd64
+          path: dist-librespot/librespot-linux_amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: librespot-windows_amd64
+          path: dist-librespot/librespot-windows_amd64
+      - run: chmod 755 dist-librespot/librespot-linux_amd64/utuimp-librespot
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
           args: release --clean
         env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UTUIMP_SKIP_DARWIN: "1"
 
@@ -76,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.tag || github.ref }}
       - name: Download published archives and checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

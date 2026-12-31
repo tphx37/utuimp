@@ -11,9 +11,13 @@
 
 ### Spotify Connect and librespot
 
+- Bundled librespot revision `afb2e6a` with its license and dependency notices.
+  The fix from PR #1870 addresses the HTTP 403 playback error when starting tracks
+  through the Spotify Web API. `librespot_path` takes precedence over the bundled
+  executable, and source builds can still use librespot from `PATH`.
 - Fixed a startup failure that could show “no Spotify device” when Spotify omitted the subscription field. utuimp now starts librespot in that case and keeps the audio output attached if device discovery takes longer than expected.
 - Rediscover the local device after a disconnect or a “device not found” response. Skip restricted devices during startup and retry rejected commands only after checking the device.
-- Send playback commands in sequence. Failed starts and skips now restore the previous playback state and release the audio output immediately. A late playback event can no longer undo a pause during a skip.
+- Send playback commands in sequence. Failed starts and skips now restore the previous playback state and release the audio output immediately.
 - Show a loading indicator while waiting for the first track’s metadata. Ignore stale playback reports during track changes and report when Spotify fails to confirm playback.
 
 ### Interface and performance
@@ -21,6 +25,15 @@
 - Show a loading status while a service connects.
 - Keep up to three rows of context around the selection when scrolling lists, where space allows.
 - The visualizer now also closes with `v`, `q`, Backspace or a click in TV and touch modes.
+- Reserve room for the queue and open panels before cover art in short windows.
+  Keep the selected track visible while resizing and show lyrics above the
+  player in narrow keyboard Cover View.
+- Fit service tabs to narrow windows and keep selected items visible in
+  search, settings, the equalizer and song or playlist menus.
+- Ease terminal padding into black when the visualizer opens and back to
+  the terminal background when it closes. Keep it steady during playback.
+- Retire the built-in Classic, Dracula and Nord themes. Existing selections
+  fall back to System if there is no custom theme file with the same name.
 - Sped up word-by-word lyric highlighting, reused unchanged tab and screen content between animation frames, and avoided an extra copy when writing graphics to the terminal.
 
 ### Audio and reliability
@@ -29,8 +42,22 @@
 - Fixed Windows audio buffer handling during seeks, failed writes and shutdown for local files, Apple Music and Spotify.
 - Restore standard error output when the terminal interface exits.
 
+### Packaging and updates
+
+- Updated the generated WinGet manifests to schema 1.28.0 and added the privacy URL.
+- Included the librespot companion and its notices in release archives, the
+  binary Arch package and the generated `utuimp-bin` recipe. The shell and
+  PowerShell installers copy those files alongside utuimp.
+- Self-updates prepare the verified companion for the new version without
+  replacing the executable used by a running Spotify session. When upgrading
+  from 4.x, use a package, installer or full archive to get the companion.
+
 ### Security
 
+- Added the [privacy policy](PRIVACY.md). Discord Rich Presence now requires
+  opt-in from Settings, including on upgrade from versions before 5.0.
+- Removed the Cloudflare Worker and its client integration. Online Apple Music playback
+  requires your own MusicKit developer token.
 - Restricted redirects and API links to prevent credentials from reaching unrelated hosts. This covers Spotify, SoundCloud, Apple Music, Yandex Music, YouTube Music and Last.fm.
 - Added host and request-method checks to local sign-in pages and tightened Spotify and SoundCloud OAuth callback validation.
 - Use private, uniquely created temporary files for Kitty graphics and credential backups to avoid following existing symbolic links.

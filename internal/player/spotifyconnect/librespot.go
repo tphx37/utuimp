@@ -10,10 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/tphx37/utuimp/internal/provider/spotify"
+	"github.com/tphx37/utuimp/internal/releasebundle"
+	"github.com/tphx37/utuimp/internal/version"
 )
 
 // DeviceName is the Spotify Connect device librespot shows up as.
@@ -22,19 +25,50 @@ const DeviceName = "utuimp"
 // ErrNoLibrespot means librespot isn't installed.
 var ErrNoLibrespot = errors.New("librespot is not installed")
 
-// FindLibrespot returns the librespot executable: path if set, else from PATH.
+// FindLibrespot prefers an explicit path, then the release companion, then PATH.
 func FindLibrespot(path string) (string, error) {
 	if path != "" {
-		if _, err := os.Stat(path); err != nil {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
 			return "", fmt.Errorf("librespot at %s: %w", path, err)
 		}
-		return path, nil
+		bin, err := exec.LookPath(absolute)
+		if err != nil {
+			return "", fmt.Errorf("librespot at %s: %w", path, err)
+		}
+		return bin, nil
+	}
+	if exe, err := os.Executable(); err == nil {
+		// In particular, WinGet exposes a symlink outside the package.
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		if bundled := bundledLibrespot(filepath.Dir(exe), version.Version); bundled != "" {
+			return bundled, nil
+		}
 	}
 	p, err := exec.LookPath("librespot")
 	if err != nil {
 		return "", ErrNoLibrespot
 	}
 	return p, nil
+}
+
+func bundledLibrespot(dir, release string) string {
+	var locations []string
+	if support := releasebundle.SupportDir(dir, release); support != "" {
+		locations = append(locations, support)
+	}
+	locations = append(locations, dir)
+	if runtime.GOOS == "linux" {
+		locations = append(locations, filepath.Join(dir, "..", "lib", "utuimp"))
+	}
+	for _, location := range locations {
+		if bin, err := exec.LookPath(filepath.Join(location, releasebundle.LibrespotName())); err == nil {
+			return bin
+		}
+	}
+	return ""
 }
 
 // Librespot is a running librespot process: the audio engine.

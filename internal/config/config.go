@@ -188,8 +188,9 @@ type Config struct {
 	// Supports MP3, FLAC, M4A. Scanned recursively.
 	MusicDir  string   `json:"music_dir,omitempty"`
 	MusicDirs []string `json:"music_dirs,omitempty"`
-	// DiscordRPC enables Discord Rich Presence (defaults to true).
-	DiscordRPC *bool `json:"discord_rpc,omitempty"`
+	// DiscordRPCOptIn records consent to share playback activity with Discord.
+	// The older discord_rpc setting predates this consent.
+	DiscordRPCOptIn bool `json:"discord_rpc_opt_in,omitempty"`
 	// Intro shows the start screen (the logo over dancing ribbons) while
 	// the services connect (defaults to true).
 	Intro *bool `json:"intro,omitempty"`
@@ -258,12 +259,9 @@ func (c *Config) VolumeOrDefault() float64 {
 	return 1.0
 }
 
-// DiscordRPCEnabled reports whether Discord Rich Presence is enabled (default true).
+// DiscordRPCEnabled reports whether the user opted into Discord Rich Presence.
 func (c *Config) DiscordRPCEnabled() bool {
-	if c.DiscordRPC != nil {
-		return *c.DiscordRPC
-	}
-	return true
+	return c.DiscordRPCOptIn
 }
 
 // IntroEnabled reports whether the start screen is shown (default true).

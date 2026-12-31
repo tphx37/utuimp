@@ -22,7 +22,7 @@ happens once.
 |---|---|---|---|
 | Yandex Music | Yandex | Yandex Plus | none |
 | Apple Music | Apple ID | Apple Music | your own [MusicKit token](apple-music-tokens.md) |
-| Spotify | Spotify | Premium | [librespot](https://github.com/librespot-org/librespot) |
+| Spotify | Spotify | Premium | librespot (bundled in upstream release archives) |
 | YouTube Music | none | none | [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org) |
 | SoundCloud | none / API app | none / Artist Pro with API | [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org) |
 | Internet radio | none | none | none |
@@ -57,11 +57,10 @@ the current format. `utuimp --apple` starts on the Apple Music tab.
 
 ## Spotify
 
-Needs **Spotify Premium** and a separately installed
-[librespot](https://github.com/librespot-org/librespot), which plays the
-sound. utuimp's builds do not include librespot, and the installer may
-offer your package manager's version. The first time, approve access on the
-Spotify page that opens. The Spotify app doesn't need to be open.
+Needs **Spotify Premium**. The Linux x64, Windows x64 and macOS release
+archives include a pinned [librespot](https://github.com/librespot-org/librespot)
+build as a separate Spotify Connect player. The first time, approve access on
+the Spotify page that opens. The Spotify app doesn't need to be open.
 
 On Linux utuimp takes the sound from librespot and plays it through its own
 player, so pause is instant and the [visualizer](visualizer.md) sees the
@@ -71,11 +70,10 @@ instead.
 Without librespot utuimp can still control Spotify playing on your other
 devices.
 
-If librespot isn't on your `PATH`, set `librespot_path` in the
-[config](configuration.md#config-file).
-librespot 0.8.0 can reject track and playlist playback with HTTP 403.
-Until an upstream release contains the fix, see the tested build and
-workaround in [Spotify troubleshooting](troubleshooting.md#spotify).
+Set `librespot_path` in the [config](configuration.md#config-file) to override
+the bundled version with a compatible executable. Source builds and packages
+without a companion can use librespot on `PATH`. See [Spotify troubleshooting](troubleshooting.md#spotify)
+for the bundled revision and the playback issue it addresses.
 
 **Your own Spotify app.** Spotify sometimes limits the app utuimp signs in
 with by default. If it says it is blocking the shared sign-in, create your
@@ -197,9 +195,11 @@ without them, set `lastfm_api_key` and `lastfm_api_secret` in the config
 
 ## Discord status
 
-utuimp shows the current song in your Discord status. Turn it off in
-`utuimp setup discord`, with `"discord_rpc": false` in the config, or for
-one run with `--no-discord`.
+Discord status is off by default. To share playback activity with Discord,
+open `utuimp setup discord` and turn on **Discord status**. Turn it off in
+the same menu to stop sharing immediately. Use `--no-discord` to skip
+sharing for one run. If you enabled Discord status before 5.0, turn it on
+again to confirm what you want to share.
 
 ## System media controls
 

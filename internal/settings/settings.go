@@ -557,9 +557,9 @@ func Sections() []Section {
 		{Key: "integrations", Title: "Integrations", Items: []Item{
 			{
 				Key: "integrations.discord", Title: "Discord status", Kind: Toggle,
-				Help: "Show what you're playing in your Discord status.",
+				Help: "Turn on to share track title, artist, album, artwork link and playback timing with Discord for your profile status. Turn off to stop sharing.",
 				Get:  func(c *config.Config) string { return onOff(c.DiscordRPCEnabled()) },
-				Set:  func(c *config.Config, v string) { on := v == On; c.DiscordRPC = &on },
+				Set:  func(c *config.Config, v string) { c.DiscordRPCOptIn = v == On },
 			},
 			{
 				Key: "integrations.lastfm", Title: "Last.fm scrobbling", Kind: Action,

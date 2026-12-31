@@ -39,8 +39,6 @@ func appleTokenLine(now time.Time) string {
 	switch info.Source {
 	case auth.SourceOwn, auth.SourceBuild:
 		who = i18n.T("Apple Music runs on your own developer token")
-	case auth.SourceBroker:
-		who = i18n.T("Apple Music runs on utuimp's developer token")
 	default:
 		return ""
 	}

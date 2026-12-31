@@ -105,11 +105,17 @@ func (f *FeedModel) advance(from, dir int) int {
 	return max(from, 0)
 }
 
-func (f *FeedModel) SetSize(w, h int) { f.width = w; f.height = h }
+func (f *FeedModel) SetSize(w, h int) {
+	shrinking := h < f.height
+	f.width, f.height = w, h
+	if shrinking && !f.hover && f.state == feedStateLoaded {
+		f.ensureVisible()
+	}
+}
 
 func (f *FeedModel) ensureVisible() {
 	visible := max(f.height-2, 1)
-	margin := min(3, max(0, visible-1))
+	margin := min(3, (visible-1)/2)
 	if f.cursor < f.scroll {
 		f.scroll = f.cursor
 	} else if f.cursor >= f.scroll+visible-margin {

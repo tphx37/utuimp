@@ -48,21 +48,62 @@ func coverPads(h int) (top, bottom int) {
 	return min(3, max(1, h/12)), min(2, max(1, h/16))
 }
 
-// coverDims returns the layout: the left column's width (0 when stacked),
-// the right column's width and the content height between the paddings.
+// coverFrame keeps the player, panel and touch bar inside the same row budget.
+type coverFrame struct {
+	left, right, full, top int
+	panelY, panelH         int
+	songY, songH, artRows  int
+}
+
+func (m *Model) coverFrame(statusRows int) coverFrame {
+	f := coverFrame{right: m.width, full: max(0, m.height-statusRows-m.touchRows())}
+	top, bottom := coverPads(f.full)
+	if f.full < 16 {
+		top, bottom = 0, 0
+	}
+	f.top = top
+	if m.width >= coverSideBySideMinW {
+		f.left = min(70, max(36, m.width*2/5))
+		if m.coverPlain {
+			f.left = min(80, max(36, m.width*2/5))
+		}
+		f.right = m.width - f.left - 1
+		f.panelY, f.panelH = top, f.full-top-bottom
+		return f
+	}
+
+	// With a list or picker open, spend spare rows on the player only
+	// after reserving a usable viewport for the panel.
+	framed := m.coverPanelFramed()
+	panelMin := 4
+	if framed {
+		panelMin = 10
+	}
+	spare := max(0, f.full-top-panelMin)
+	f.songH = min(coverTextRows, spare)
+	if m.coverWanted() && m.width >= 28 {
+		// The artwork replaces the song's four-row header.
+		if artRows := min(6, spare-(coverTextRows-4)); artRows >= 3 {
+			f.artRows = artRows
+			f.songH = coverTextRows - 4 + artRows
+		}
+	}
+	f.songY = top
+	f.panelY = f.songY + f.songH
+	f.panelH = f.full - f.panelY
+	if !framed && !m.tvMode && !m.touchMode {
+		// On the keyboard layout the player stays at the bottom. Put the
+		// lyrics above it so they can use the rows formerly left empty.
+		bottom = min(2, max(0, f.panelH-top-panelMin))
+		f.panelY, f.panelH = top, f.panelH-bottom
+		f.songY = f.panelY + f.panelH
+	}
+	return f
+}
+
 func (m *Model) coverDims() (leftW, rightW, h int) {
-	touchRows := m.touchRows()
-	full := max(6, m.height-len(m.coverStatusLines())-touchRows)
-	top, bottom := coverPads(full)
-	h = max(4, full-top-bottom)
-	if m.width < coverSideBySideMinW {
-		return 0, m.width, max(4, h-coverTextRows)
-	}
-	leftW = min(70, max(36, m.width*2/5))
-	if m.coverPlain {
-		leftW = min(80, max(36, m.width*2/5)) // leave more room for the song title
-	}
-	return leftW, m.width - leftW - 1, h
+	f := m.coverFrame(len(m.coverStatusLines()))
+	return f.left, f.right, f.panelH
 }
 
 // coverPanelFramed reports whether the right column shows a framed panel
@@ -75,9 +116,8 @@ func (m *Model) coverPanelFramed() bool {
 		return true
 	}
 	if m.activePanel < 0 && m.coverPlain {
-		leftW, _, _ := m.coverDims()
 		// Stacked, the song is already on top: show the queue under it.
-		return m.coverQueueOpen || leftW == 0
+		return m.coverQueueOpen || m.width < coverSideBySideMinW
 	}
 	// The lyrics' source and language pickers (c, T) are panels too.
 	return m.activePanel < 0 || m.panels[m.activePanel] != m.lyricsP || m.lyricsP.m.PickerOpen()
@@ -265,7 +305,11 @@ func (m *Model) coverLeftLines(w, h int) []string {
 		}
 	}
 	if !m.coverPlain || rows == 0 {
-		block = append(block, m.coverSongText(w-2)...)
+		if h < coverTextRows {
+			block = append(block, m.compactSongLines(w-2, h)...)
+		} else {
+			block = append(block, m.coverSongText(w-2)...)
+		}
 	}
 	out := make([]string, h)
 	for i, l := range block {
@@ -328,6 +372,9 @@ func (m *Model) coverLyricsBand(h int) (top, height int) {
 // its controls and volume, centred.
 func (m *Model) coverSongRight(w, h int) []string {
 	textW := min(w-4, 90)
+	if h < coverTextRows {
+		return m.compactSongLines(textW, h)
+	}
 	// Beside the cover alone the words, the lines and the buttons are
 	// drawn large, where they are drawn and there is the room: at their
 	// usual size they were small beside it.
@@ -399,6 +446,9 @@ func (m *Model) coverIdleRight(w, h int) []string {
 // coverRightLinesAt renders the right column: the lyrics bare, or the open
 // panel (the queue when none is) in a frame.
 func (m *Model) coverRightLinesAt(w, h, originX, originY int) []string {
+	if h <= 0 {
+		return nil
+	}
 	if !m.coverPanelFramed() && m.coverPlain {
 		return m.coverSongRight(w, h)
 	}
@@ -409,7 +459,7 @@ func (m *Model) coverRightLinesAt(w, h, originX, originY int) []string {
 		// Between the cover's top and bottom edges, in a column narrow
 		// enough to read like a page rather than a log.
 		top, bandH := m.coverLyricsBand(h)
-		textW := min(w-6, 56)
+		textW := max(1, min(w-6, 56))
 		m.lyricsP.m.SetBare(true)
 		m.lyricsP.SetSize(textW, bandH)
 		if m.lyricsPicOn() {
@@ -430,19 +480,20 @@ func (m *Model) coverRightLinesAt(w, h, originX, originY int) []string {
 		}
 		return out
 	}
-	inner := w - 4
-	panelH := max(1, h-2)
+	framed := h >= 5
+	inner := max(1, w-4)
+	panelH := framedPanelRows(h)
 	innerX := originX + 2
-	innerY := originY + 1
+	innerY := originY
+	if framed {
+		innerY++
+	}
 	var lines []string
 	switch {
 	case m.debugView:
 		lines = m.debugLogLines(inner, panelH)
 	case m.mode == modeSearch:
-		lines = m.searchLines(inner, panelH)
-		for i := 2; i < panelH-2; i++ {
-			m.addZone("search:row", innerX, innerY+i, inner, 1, i-2)
-		}
+		lines = m.searchLinesAt(inner, panelH, innerX, innerY)
 	case m.mode == modeCommand:
 		lines = m.commandLinesAt(inner, panelH, innerX, innerY)
 	case m.activePanel >= 0:
@@ -462,6 +513,13 @@ func (m *Model) coverRightLinesAt(w, h, originX, originY int) []string {
 	default:
 		lines = m.queuePanelLinesAt(inner, panelH, innerX, innerY)
 	}
+	if !framed {
+		out := make([]string, panelH)
+		for i := range out {
+			out[i] = "  " + safeIdx(lines, i)
+		}
+		return out
+	}
 	focused := m.activePanel >= 0 || m.mode != modeNormal || m.debugView || m.queueMiniCursor >= 0 || (m.tvMode && m.tvMenuOpen && !m.tvModeQueue)
 	out := []string{boxTop(w, "", focused)}
 	for i := range panelH {
@@ -479,10 +537,11 @@ func (m *Model) coverRightLinesAt(w, h, originX, originY int) []string {
 func (m *Model) coverStatusLines() []string {
 	w := m.width - 4
 	lines := m.statusLinesFull(w)
-	for rows := m.coverStatusRows(w, len(lines)); len(lines) < rows; {
+	limit := m.statusRowLimit()
+	for rows := min(limit, m.coverStatusRows(w, len(lines))); len(lines) < rows; {
 		lines = append([]string{""}, lines...)
 	}
-	return m.hintsSlide(lines, w)
+	return m.hintsSlide(lines[:min(limit, len(lines))], w)
 }
 
 // coverStatusRows is the most rows the status takes at width w: every
@@ -514,121 +573,118 @@ func (m *Model) coverStatusRows(w, now int) int {
 
 // renderCoverLayout renders the whole cover view.
 func (m *Model) renderCoverLayout() string {
-	leftW, rightW, h := m.coverDims()
 	status := m.coverStatusLines()
-	touchRows := m.touchRows()
-	full := max(6, m.height-len(status)-touchRows)
-	top, _ := coverPads(full)
-	rows := make([]string, top)
-	if leftW > 0 {
-		left := m.coverLeftLines(leftW, h)
-		right := m.coverRightLinesAt(rightW, h, leftW+1, top)
-		m.linesLyricsBack(top, leftW+1, rightW, h)
+	f := m.coverFrame(len(status))
+	rows := make([]string, f.full)
+	if f.left > 0 {
+		left := m.coverLeftLines(f.left, f.panelH)
+		right := m.coverRightLinesAt(f.right, f.panelH, f.left+1, f.panelY)
+		m.linesLyricsBack(f.panelY, f.left+1, f.right, f.panelH)
 		if m.lines != nil {
-			m.lines.coverRow += top // it was noted from the column's own top
+			m.lines.coverRow += f.top // it was noted from the column's own top
 		}
-		for i := range h {
-			rows = append(rows, padRight(left[i], leftW)+" "+padRight(safeIdx(right, i), rightW))
+		for i := range f.panelH {
+			rows[f.top+i] = padRight(left[i], f.left) + " " + padRight(safeIdx(right, i), f.right)
 		}
 	} else {
-		// In narrow windows put the cover beside the song details, keeping
-		// the progress and controls across the full width below them.
-		artRows, cols := 0, 0
-		if m.coverWanted() && h >= 6 && m.width >= 28 {
-			artRows = min(6, h-3)
-			aspect := m.artCellAsp
-			if aspect <= 0 {
-				aspect = 2
-			}
-			cols = min(m.width-20, int(math.Round(float64(artRows)*aspect)))
-		}
-		labelStart := 0
-		if m.lines != nil {
-			labelStart = len(m.lines.labels)
-		}
-		song := m.coverSongText(m.width - 2)
-		if artRows > 0 && len(song) >= 4 {
-			textW := max(1, m.width-cols-5)
-			if m.lines != nil {
-				for i := labelStart; i < len(m.lines.labels); i++ {
-					lb := &m.lines.labels[i]
-					if lb.kind == labelTitle || lb.kind == labelArtist || lb.kind == labelAlbum {
-						lb.cells, lb.align = textW, alignLeft
-					}
-				}
-			}
-			headerRows := max(artRows, 3)
-			header := make([]string, headerRows)
-			textTop := (headerRows - 3) / 2
-			for i := range 3 {
-				header[textTop+i] = ansi.Truncate(strings.TrimSpace(song[i+1]), textW, "…")
-			}
-			song = append(header, song[4:]...)
-		}
-		home := m.mode == modeNormal && !m.debugView && !m.coverQueueOpen && !m.tvMode && !m.touchMode &&
-			(m.activePanel < 0 || m.panels[m.activePanel] == m.lyricsP && !m.lyricsP.m.PickerOpen())
-		if home {
-			rows = append(rows, make([]string, max(0, full-len(rows)-len(song)-2))...)
-		}
-		if artRows > 0 {
-			const col = 3
-			var cover []string
-			if m.linesCoverAt(col, len(rows), cols, artRows) {
-				cover = make([]string, artRows)
-			} else {
-				cover = m.coverArtLines(art.Size{Width: cols, Height: artRows})
-			}
-			for i := range artRows {
-				song[i] = "  " + padRight(safeIdx(cover, i), cols) + "  " + song[i]
-			}
-		}
-		for _, l := range song {
-			rows = append(rows, " "+l)
-		}
-		rightY := len(rows)
-		rightH := max(1, h-artRows)
-		if m.tvMode || m.touchMode {
-			// A short stacked screen gives the open list priority over artwork.
-			if m.coverPanelFramed() && full-rightY < 10 {
-				rows = []string{styles.Header.Render(ansi.Truncate("  "+m.windowTitle(), m.width, "…"))}
-				rightY = len(rows)
-				if m.lines != nil {
-					m.lines.coverWant = false
-				}
-			}
-			rightH = max(1, full-rightY)
-		}
-		rows = append(rows, m.coverRightLinesAt(rightW, rightH, 0, rightY)...)
-		if m.touchMode || m.tvMode {
-			m.linesLyricsBack(rightY, 0, rightW, rightH)
-		}
+		copy(rows[f.songY:f.songY+f.songH], m.stackedCoverSong(f))
+		copy(rows[f.panelY:f.panelY+f.panelH], m.coverRightLinesAt(f.right, f.panelH, 0, f.panelY))
+		m.linesLyricsBack(f.panelY, 0, f.right, f.panelH)
 	}
-	for len(rows) < full {
-		rows = append(rows, "")
-	}
-	var sb strings.Builder
-	for _, r := range rows[:full] {
-		sb.WriteString(padRight(r, m.width) + "\n")
+	for i, row := range rows {
+		rows[i] = padRight(row, m.width)
 	}
 	if m.touchMode {
-		sb.WriteString(m.renderTouchBar(m.width, full))
-		if len(status) > 0 {
-			sb.WriteByte('\n')
-		}
+		rows = append(rows, strings.Split(m.renderTouchBar(m.width, f.full), "\n")...)
 	}
-	for i, line := range status {
-		sb.WriteString("  " + padRight(line, m.width-2))
-		if i < len(status)-1 {
-			sb.WriteByte('\n')
-		}
+	for _, line := range status {
+		rows = append(rows, "  "+padRight(line, m.width-2))
 	}
-	return sb.String()
+	return strings.Join(rows, "\n")
+}
+
+// compactSongLines drops decoration first. Three adjacent rows keep the
+// pixel buttons clear when there's room to draw them.
+func (m *Model) compactSongLines(w, h int) []string {
+	if h <= 0 {
+		return nil
+	}
+	out := make([]string, h)
+	title := m.windowTitle()
+	if track := m.playerState.Track; track != nil {
+		title = views.TrackLabel(*track)
+	}
+	out[0] = centerStr(styles.Header.Render(truncateStr(title, w)), w)
+	if status := m.statusLine(w); status != "" && h < 7 {
+		out[0] = status
+	}
+	if h == 1 {
+		return out
+	}
+	song := m.coverSongText(w)
+	out[1] = song[5] // progress
+	if h >= 3 {
+		out[2] = song[9] // volume
+	}
+	if h >= 6 {
+		out[4] = song[7] // playback controls, with a row above and below
+	}
+	if h >= 7 {
+		out[h-1] = song[10] // status
+	}
+	return out
+}
+
+func (m *Model) stackedCoverSong(f coverFrame) []string {
+	if f.artRows == 0 && f.songH < coverTextRows {
+		return m.compactSongLines(m.width, f.songH)
+	}
+	labelStart := 0
+	if m.lines != nil {
+		labelStart = len(m.lines.labels)
+	}
+	song := m.coverSongText(m.width - 2)
+	if f.artRows > 0 {
+		aspect := m.artCellAsp
+		if aspect <= 0 {
+			aspect = 2
+		}
+		cols := min(m.width-20, int(math.Round(float64(f.artRows)*aspect)))
+		textW := m.width - cols - 5
+		if m.lines != nil {
+			for i := labelStart; i < len(m.lines.labels); i++ {
+				lb := &m.lines.labels[i]
+				if lb.kind == labelTitle || lb.kind == labelArtist || lb.kind == labelAlbum {
+					lb.cells, lb.align = textW, alignLeft
+				}
+			}
+		}
+		var cover []string
+		const col = 3
+		if !m.linesCoverAt(col, f.songY, cols, f.artRows) {
+			cover = m.coverArtLines(art.Size{Width: cols, Height: f.artRows})
+		}
+		header := make([]string, f.artRows)
+		textTop := (f.artRows - 3) / 2
+		for i := range header {
+			var text string
+			if j := i - textTop; j >= 0 && j < 3 {
+				text = ansi.Truncate(strings.TrimSpace(song[j+1]), textW, "…")
+			}
+			header[i] = "  " + padRight(safeIdx(cover, i), cols) + "  " + text
+		}
+		song = append(header, song[4:]...)
+	}
+	for i := range song {
+		song[i] = " " + song[i]
+	}
+	return song
 }
 
 // coverPanelHeight is the framed panel's inner height in the cover view.
 func (m *Model) coverPanelHeight() int {
 	_, _, h := m.coverDims()
-	return max(3, h-2)
+	return framedPanelRows(h)
 }
 
 // lyricsPanelIdx is the lyrics panel's position in m.panels.
@@ -789,7 +845,7 @@ func (m *Model) linesLyricsBack(row, col, w, h int) {
 	}
 	top, bandH := m.coverLyricsBand(h)
 	// As wide as the words (see coverRightLines), and a little more.
-	textW := min(w-6, 56)
+	textW := max(1, min(w-6, 56))
 	if m.lyricsPicOn() {
 		// Drawn large, they get a wider column and all of its height,
 		// like a fullscreen player's.

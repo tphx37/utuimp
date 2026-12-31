@@ -47,23 +47,14 @@ build-with-token:
 		-ldflags "$$LDFLAGS" \
 		-o utuimp . && echo "Done. Run: utuimp auth login"
 
-# release builds a release binary wired to the token broker and Last.fm API keys.
-# Requires:
-#   UTUIMP_TOKEN_URL, UTUIMP_CLIENT_KEY
-#   LASTFM_API_KEY, LASTFM_API_SECRET (from https://www.last.fm/api/account/create)
-# Usage: make release UTUIMP_TOKEN_URL=https://.../v1/token UTUIMP_CLIENT_KEY=... \
-#                     LASTFM_API_KEY=... LASTFM_API_SECRET=...
+# release embeds Last.fm application keys from https://www.last.fm/api/account/create.
 release: check-deps
-	@test -n "$$UTUIMP_TOKEN_URL"   || { echo "UTUIMP_TOKEN_URL is not set";   exit 1; }
-	@test -n "$$UTUIMP_CLIENT_KEY"  || { echo "UTUIMP_CLIENT_KEY is not set";  exit 1; }
 	@test -n "$$LASTFM_API_KEY"    || { echo "LASTFM_API_KEY is not set";    exit 1; }
 	@test -n "$$LASTFM_API_SECRET" || { echo "LASTFM_API_SECRET is not set"; exit 1; }
 	@set -e; \
 	echo "Building release binary..."; \
 	go build \
 		-ldflags "-s -w \
-		          -X 'github.com/tphx37/utuimp/internal/auth.tokenURL=$$UTUIMP_TOKEN_URL' \
-		          -X 'github.com/tphx37/utuimp/internal/auth.clientKey=$$UTUIMP_CLIENT_KEY' \
 		          -X 'github.com/tphx37/utuimp/internal/lastfm.apiKey=$$LASTFM_API_KEY' \
 		          -X 'github.com/tphx37/utuimp/internal/lastfm.apiSecret=$$LASTFM_API_SECRET'" \
 		-o utuimp . && echo "Done."

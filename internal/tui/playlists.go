@@ -87,7 +87,7 @@ func (m *Model) promptInsert(raw string) {
 
 func (m *Model) renderPrompt() string {
 	p := m.prompt
-	innerW := min(46, max(20, m.width-10))
+	innerW := min(46, max(1, m.width-6))
 	muted := styles.QueueItemMuted
 	text := string(p.buf)
 	// Keep the end (where typing happens) in view.
@@ -107,7 +107,7 @@ func (m *Model) renderPrompt() string {
 		muted.Render(strings.Repeat("─", innerW)),
 		styles.Header.Render(text) + styles.KeyName.Render("█"),
 		muted.Render(strings.Repeat("─", innerW)),
-		muted.Render(promptFooter),
+		muted.Render(truncateStr(promptFooter, innerW)),
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

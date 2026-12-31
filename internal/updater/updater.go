@@ -289,6 +289,11 @@ func updateWithPrompt(api, current string, install bool, log func(string), appro
 		_ = os.RemoveAll(tmpDir)
 		return res
 	}
+	if err := installCompanion(archivePath, filepath.Dir(exe), rel.TagName); err != nil {
+		log(fmt.Sprintf("Update failed while preparing librespot: %v", err))
+		_ = os.RemoveAll(tmpDir)
+		return res
+	}
 	if err := installBinary(exe, data); err != nil {
 		log(fmt.Sprintf("Update failed: %v", err))
 		_ = os.RemoveAll(tmpDir)
@@ -394,6 +399,8 @@ func releaseAsset(goos, goarch string) (archive, binary string) {
 	return fmt.Sprintf("utuimp_%s_%s.tar.gz", goos, goarch), "utuimp"
 }
 
+var errArchiveEntryMissing = errors.New("not found in archive")
+
 // extractBinary copies binaryName out of the release archive at archivePath
 // into dst, reading the archive as a zip or a tar.gz by its extension.
 func extractBinary(archivePath, binaryName, dst string) error {
@@ -427,7 +434,7 @@ func extractTarGzBinary(tarPath, binaryName, dst string) error {
 			return writeBinary(dst, tr)
 		}
 	}
-	return fmt.Errorf("binary %q not found in archive", binaryName)
+	return fmt.Errorf("binary %q %w", binaryName, errArchiveEntryMissing)
 }
 
 func extractZipBinary(zipPath, binaryName, dst string) error {
@@ -455,7 +462,7 @@ func extractZipBinary(zipPath, binaryName, dst string) error {
 		}
 		return err
 	}
-	return fmt.Errorf("binary %q not found in archive", binaryName)
+	return fmt.Errorf("binary %q %w", binaryName, errArchiveEntryMissing)
 }
 
 // writeBinary copies r to dst, stopping at maxBinarySize so that no archive

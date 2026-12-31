@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -43,13 +44,8 @@ const DeveloperTokenPrefix = "Developer token rejected"
 // nothing more specific about the fix is known.
 const DeveloperTokenStatus = DeveloperTokenPrefix + " - update utuimp to continue"
 
-// DeveloperTokenHelp is the same failure explained where there is room for it.
-//
-//nolint:gosec // G101: prose naming a config key, not a credential
-const DeveloperTokenHelp = `Apple Music rejected utuimp's developer token, which is a problem with this
-build rather than with your account. Your saved session has been kept.
-Updating to a newer release restores access; a source build can instead set
-apple_developer_token in the config.`
+// ErrOwnDeveloperTokenRejected directs users to replace their configured token.
+var ErrOwnDeveloperTokenRejected = errors.New("developer token rejected by Apple Music: update apple_developer_token in the config (see docs/apple-music-tokens.md)")
 
 // CheckTokens asks Apple Music which of the stored credentials still works.
 //

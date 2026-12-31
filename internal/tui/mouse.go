@@ -384,12 +384,13 @@ func (m *Model) clickPanelRow(row, x int) tea.Cmd {
 	if row < 0 {
 		return nil
 	}
-	// Mini-queue fallback (account for 2-line header + separator).
+	// Mini-queue fallback follows the same header height as the list.
 	if m.activePanel < 0 && m.mode == modeNormal && !m.debugView && (!m.tvMode || m.tvModeQueue) {
-		if row < 2 {
+		header := queueHeaderRows(m.panelHeight())
+		if row < header {
 			return nil
 		}
-		idx := m.queueMiniOffset + (row - 2)
+		idx := m.queueMiniOffset + row - header
 		if idx >= 0 && idx < len(m.queueTracks) {
 			activate := m.touchMode || m.queueMiniCursor == idx
 			m.queueMiniCursor = idx
@@ -464,19 +465,27 @@ func (m *Model) clickHint(idx int) tea.Cmd {
 // progress bars, and volume bars across every layout (boxed, cover, narrow).
 func (m *Model) scanZones(content string) {
 	rows := strings.Split(content, "\n")
-	left := 0
-	if m.coverView {
-		left, _, _ = m.coverDims()
+	x0, x1, y0, y1 := 0, m.width, 1, m.nowPlayingHeight()+1
+	if m.width == 0 || m.height == 0 {
+		x1, y0, y1 = ansi.StringWidth(content), 0, len(rows)
+	} else if m.coverView {
+		f := m.coverFrame(len(m.coverStatusLines()))
+		switch {
+		case f.left == 0:
+			y0, y1 = f.songY, f.songY+f.songH
+		case m.coverPlain && !m.coverPanelFramed():
+			x0, y0, y1 = f.left+1, f.top, f.top+f.panelH
+		default:
+			x1, y0, y1 = f.left, f.top, f.top+f.panelH
+		}
 	}
 	seenSeek := false
-	for y, raw := range rows {
+	for y := y0; y < min(y1, len(rows)); y++ {
+		raw := rows[y]
 		if !strings.ContainsAny(raw, "⇄━─╸") && !strings.ContainsRune(raw, linesCtlMark) {
 			continue
 		}
-		plain := ansi.Strip(raw)
-		if left > 0 {
-			plain = ansi.Truncate(plain, left, "")
-		}
+		plain := ansi.Cut(ansi.Strip(raw), x0, x1)
 		if plain == "" {
 			continue
 		}
@@ -486,7 +495,7 @@ func (m *Model) scanZones(content string) {
 			sliceW := linesCtlCols / 4
 			ctlIDs := [4]string{"ctl:repeat", "ctl:shuffle", "ctl:play", "ctl:fav"}
 			for i, id := range ctlIDs {
-				m.addZone(id, col+i*sliceW, max(0, y-1), sliceW, 3)
+				m.addZone(id, x0+col+i*sliceW, max(0, y-1), sliceW, 3)
 			}
 		}
 		// 2. Text controls (↺/↻, ⇄, ⏮, ▶/⏸, ⏭, ♡/♥).
@@ -495,17 +504,17 @@ func (m *Model) scanZones(content string) {
 			for _, r := range plain {
 				switch r {
 				case '↺', '↻':
-					m.addZone("ctl:repeat", max(0, col-1), y, 3, 1)
+					m.addZone("ctl:repeat", x0+max(0, col-1), y, 3, 1)
 				case '⇄':
-					m.addZone("ctl:shuffle", max(0, col-1), y, 3, 1)
+					m.addZone("ctl:shuffle", x0+max(0, col-1), y, 3, 1)
 				case '⏮':
-					m.addZone("ctl:prev", max(0, col-1), y, 3, 1)
+					m.addZone("ctl:prev", x0+max(0, col-1), y, 3, 1)
 				case '▶', '⏸':
-					m.addZone("ctl:play", max(0, col-1), y, 3, 1)
+					m.addZone("ctl:play", x0+max(0, col-1), y, 3, 1)
 				case '⏭':
-					m.addZone("ctl:next", max(0, col-1), y, 3, 1)
+					m.addZone("ctl:next", x0+max(0, col-1), y, 3, 1)
 				case '♡', '♥':
-					m.addZone("ctl:fav", max(0, col-1), y, 3, 1)
+					m.addZone("ctl:fav", x0+max(0, col-1), y, 3, 1)
 				}
 				col++
 			}
@@ -534,7 +543,7 @@ func (m *Model) scanZones(content string) {
 							} else {
 								seenSeek = true
 							}
-							m.addZone(id, start, y, w, 1)
+							m.addZone(id, x0+start, y, w, 1)
 						}
 					}
 				}

@@ -148,8 +148,8 @@ currently disable graphics. without the protocol, character graphics are used.
 
 `V` turns the whole terminal into a visualizer with six different scenes that reacts to the sound. see [docs/visualizer.md](docs/visualizer.md)
 
-colours follow your terminal by default (`system` theme), or pick `dracula`,
-`gruvbox`, `nord`, `classic`, or `mono` (black and white). see [docs/configuration.md](docs/configuration.md)
+colours follow your terminal by default (`system` theme). you can also pick
+`gruvbox`, `mono` (black and white), or a custom theme. see [docs/configuration.md](docs/configuration.md)
 
 ## something's off
 
@@ -161,6 +161,7 @@ type `:debug-logs` inside utuimp to see what happened, and check
 ## more
 
 - [all docs](docs/README.md)
+- [privacy policy](PRIVACY.md)
 - [changelog](CHANGELOG.md) · [roadmap](docs/roadmap.md)
 - [contributing](CONTRIBUTING.md)
 

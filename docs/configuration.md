@@ -43,7 +43,7 @@ the volume, the visualizer scene), so edit it while utuimp is closed.
 
 | Field | Values | Default |
 |---|---|---|
-| `theme` | `system` (your terminal's colours), `classic`, `dracula`, `gruvbox`, `nord`, `mono` (black and white), or [your own](#themes) | `system` |
+| `theme` | `system` (your terminal's colours), `gruvbox`, `mono` (black and white), or [your own](#themes) | `system` |
 | `layout` | `""` boxed view, `"cover"` cover view (`v` sets it) | `""` |
 | `cover_hide_lyrics` | hide lyrics in the cover view (`y` sets it) | `false` |
 | `album_art` | album art in the boxed view (`:art` sets it) | `false` |
@@ -68,7 +68,7 @@ the volume, the visualizer scene), so edit it while utuimp is closed.
 | `service_keys` | keys for tabs, e.g. `{"1": "yandex", "`": "local"}`. A service bound here loses its default number |
 | `music_dir` | legacy single local music folder (default `~/Music`); used when `music_dirs` is empty |
 | `music_dirs` | array of local music folders; takes precedence over `music_dir` |
-| `librespot_path` | librespot, if not on `PATH` |
+| `librespot_path` | explicit path to a librespot executable, overriding the bundled and `PATH` versions |
 | `ytdlp_path`, `ffmpeg_path` | yt-dlp and ffmpeg, if not on `PATH` |
 | `youtube_cookies` | where yt-dlp takes YouTube cookies from: a browser name (`"firefox"`, `"chrome"`…) or the path of a `cookies.txt` |
 | `spotify_client_id` | your own Spotify app, see [Services](services.md#spotify) |
@@ -112,7 +112,7 @@ the volume, the visualizer scene), so edit it while utuimp is closed.
 
 | Field | What it is |
 |---|---|
-| `discord_rpc` | Discord status on/off (default `true`) |
+| `discord_rpc_opt_in` | Share playback in your Discord status (default `false`). Set in `utuimp setup discord`. |
 | `discord_client_id` | your own Discord application |
 | `lastfm_api_key`, `lastfm_api_secret` | Last.fm keys for builds without them |
 | `wsl` | audio workarounds for WSL2 |
@@ -125,7 +125,7 @@ by utuimp. Don't edit them by hand. Use `--relogin` instead
 
 ```json
 {
-  "theme": "nord",
+  "theme": "gruvbox",
   "layout": "cover",
   "services": ["yandex", "spotify", "local"],
   "service_keys": { "`": "local" },
@@ -145,7 +145,7 @@ the terminal for its 16 colours at start so the fades blend real colours.
 
 For a theme of your own, put a JSON file in
 `~/.config/utuimp/themes/<name>.json` and set `"theme": "<name>"`. Colours
-are `#RRGGBB` or `#RGB`. A field you leave out comes from `classic`.
+are `#RRGGBB` or `#RGB`. A field you leave out uses the default RGB colour.
 
 ```json
 {
@@ -167,7 +167,9 @@ are `#RRGGBB` or `#RGB`. A field you leave out comes from `classic`.
 Other fields: `active`, `surface`, `accent_warm`, `mode_normal_bg`,
 `mode_search_bg`, `mode_command_bg`, `mode_chip_fg`, `glow_palette` (eight
 colours, dark to bright). An empty `border` means the terminal's default
-foreground. If the file can't be read, utuimp falls back to `classic`.
+foreground. If a custom file can't be read, utuimp uses its default RGB palette.
+Old selections for `classic`, `dracula` or `nord` switch to `system` if
+there is no custom file with the same name.
 
 ## Where things are kept
 

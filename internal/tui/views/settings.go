@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tphx37/utuimp/internal/config"
 	"github.com/tphx37/utuimp/internal/i18n"
@@ -218,12 +219,26 @@ func (m *SettingsModel) Update(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *SettingsModel) headerLines() []string {
+	lines := []string{styles.TabActive.Render(i18n.T("Settings"))}
+	if m.height >= 8 {
+		lines = append(lines, styles.QueueItemMuted.Render(strings.Repeat("─", 8)))
+	}
+	if m.Welcome && m.cfg != nil && m.height >= 12 {
+		w := max(8, min(m.width, 76))
+		help := wrapText(i18n.T("Welcome to utuimp. Turn on the services you use and set things up here; esc closes this, and , opens it again any time."), w-2)
+		for _, line := range help[:min(len(help), m.height/4)] {
+			lines = append(lines, " "+styles.QueueItemMuted.Render(line))
+		}
+	}
+	return lines
+}
+
 // HoverRow moves selection to the settings item at visual line y within View().
 func (m *SettingsModel) HoverRow(y int) {
-	head := 2
-	if m.Welcome && m.cfg != nil {
-		w := max(20, min(m.width, 76))
-		head += len(wrapText(i18n.T("Welcome to utuimp. Turn on the services you use and set things up here; esc closes this, and , opens it again any time."), w-2))
+	head := len(m.headerLines())
+	if m.height <= 1 {
+		head = 0
 	}
 	idx := m.top + (y - head)
 	if y < head || (m.visibleEnd > 0 && idx >= m.visibleEnd) || idx < 0 || idx >= len(m.rows) || m.rows[idx].item == nil {
@@ -235,10 +250,9 @@ func (m *SettingsModel) HoverRow(y int) {
 
 // ClickRow selects or activates the settings row at visual line y within View().
 func (m *SettingsModel) ClickRow(y int) tea.Cmd {
-	head := 2
-	if m.Welcome && m.cfg != nil {
-		w := max(20, min(m.width, 76))
-		head += len(wrapText(i18n.T("Welcome to utuimp. Turn on the services you use and set things up here; esc closes this, and , opens it again any time."), w-2))
+	head := len(m.headerLines())
+	if m.height <= 1 {
+		head = 0
 	}
 	idx := m.top + (y - head)
 	if y < head || (m.visibleEnd > 0 && idx >= m.visibleEnd) || idx < 0 || idx >= len(m.rows) {
@@ -311,25 +325,22 @@ func wrapText(s string, w int) []string {
 func (m *SettingsModel) View() string {
 	muted := styles.QueueItemMuted
 	normal := lipgloss.NewStyle().Foreground(styles.ColorFg)
-	header := styles.TabActive
-	sel := lipgloss.NewStyle().Foreground(styles.ColorPrimary).Bold(true)
+	sel := styles.NowPlayingTitlePlaying
 	accent := styles.ControlActive
 
 	var sb strings.Builder
-	sb.WriteString(header.Render(i18n.T("Settings")) + "\n")
-	sb.WriteString(muted.Render(strings.Repeat("─", 8)) + "\n")
+	header := m.headerLines()
 	if m.cfg == nil {
-		return sb.String()
+		return strings.Join(header, "\n")
 	}
-
-	w := max(20, min(m.width, 76))
-	head := 2
-	if m.Welcome {
-		for _, l := range wrapText(i18n.T("Welcome to utuimp. Turn on the services you use and set things up here; esc closes this, and , opens it again any time."), w-2) {
-			sb.WriteString(normal.Render(" "+l) + "\n")
-			head++
-		}
+	if m.height <= 1 {
+		header = nil
 	}
+	for _, line := range header {
+		sb.WriteString(line + "\n")
+	}
+	w := max(8, min(m.width, 76))
+	head := len(header)
 	// Below the list: what the selected item is about, and what is pending.
 	var foot []string
 	if it := m.current(); it != nil {
@@ -350,8 +361,11 @@ func (m *SettingsModel) View() string {
 		foot = append(foot, accent.Render(" "+i18n.T("R: restart utuimp to apply the changes")))
 	}
 
-	listH := max(3, m.height-head-len(foot)-1)
-	margin := min(3, max(0, listH-1))
+	available := max(1, m.height-head)
+	// Keep the selected setting in view even when its help wraps.
+	foot = foot[:min(len(foot), max(0, available-2))]
+	listH := available - len(foot)
+	margin := min(3, (listH-1)/2)
 	if !m.hover {
 		if m.cursor < m.top+margin {
 			m.top = max(0, m.cursor-margin)
@@ -368,7 +382,9 @@ func (m *SettingsModel) View() string {
 			continue
 		}
 		title, val := i18n.T(r.item.Title), m.value(r.item)
-		gap := max(2, w-4-lipgloss.Width(title)-lipgloss.Width(val))
+		val = ansi.Truncate(val, max(1, w/3), "…")
+		title = ansi.Truncate(title, max(1, w-5-lipgloss.Width(val)), "…")
+		gap := max(2, w-3-lipgloss.Width(title)-lipgloss.Width(val))
 		if styles.TouchUI {
 			prefix := "   "
 			if i == m.cursor {
@@ -383,6 +399,6 @@ func (m *SettingsModel) View() string {
 			sb.WriteString(normal.Render("   "+title) + strings.Repeat(" ", gap) + muted.Render(val) + "\n")
 		}
 	}
-	sb.WriteString("\n" + strings.Join(foot, "\n"))
+	sb.WriteString(strings.Join(foot, "\n"))
 	return sb.String()
 }

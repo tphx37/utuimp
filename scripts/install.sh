@@ -269,10 +269,13 @@ install_release() {
     [ -n "${EXPECTED}" ] || die "No checksum published for ${ARCHIVE}: refusing to install."
     [ "${ACTUAL}" = "${EXPECTED}" ] || die "Checksum mismatch: the download may be corrupted. Please retry."
     success "Checksum OK"
-    tar -xzf "${TMP}/${ARCHIVE}" -C "${TMP}"
-    mkdir -p "${INSTALL_DIR}"
-    cp "${TMP}/${BIN}" "${INSTALL_DIR}/${BIN}"
-    chmod 755 "${INSTALL_DIR}/${BIN}"
+    tar -xzf "${TMP}/${ARCHIVE}" -C "${TMP}" || return 1
+    mkdir -p "${INSTALL_DIR}" || return 1
+    if [ -f "${TMP}/utuimp-librespot" ]; then
+        install -m 644 "${TMP}/LICENSE-librespot" "${TMP}/NOTICE-librespot.html" "${INSTALL_DIR}/" || return 1
+        install -m 755 "${TMP}/utuimp-librespot" "${INSTALL_DIR}/utuimp-librespot" || return 1
+    fi
+    install -m 755 "${TMP}/${BIN}" "${INSTALL_DIR}/${BIN}"
 }
 
 install_source() {
@@ -292,7 +295,7 @@ install_source() {
 
 if [ -n "${VERSION}" ]; then
     step "Checking what utuimp needs…"
-    check_deps "${RUNTIME}" "${OPTIONAL}"
+    check_deps "${RUNTIME}" "yt-dlp ffmpeg"
     for n in ${STILL_MISSING}; do warn "still missing: $n ($(why "$n")): $(where "$n")"; done
     install_release || { warn "The release could not be installed; building from source instead."; install_source; }
 else

@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tphx37/utuimp/internal/tui/styles"
 )
@@ -381,41 +382,69 @@ func (a *App) shareVolume(from int, v saveVolumeMsg) tea.Cmd {
 
 // tabBar renders the service tabs.
 func (a *App) tabBar() string {
-	var parts []string
-	a.tabRects = a.tabRects[:0]
-	x := 1 // leading space
-	for i, s := range a.services {
-		if s.Hidden && i != a.active {
+	type tab struct {
+		index int
+		label string
+	}
+	var tabs []tab
+	width := 0
+	for i, service := range a.services {
+		if service.Hidden && i != a.active {
 			continue
 		}
-		label := " " + s.Name + " "
-		if s.Hotkey != "" {
-			label = " " + s.Hotkey + " " + s.Name + " "
+		label := service.Name
+		if service.Hotkey != "" {
+			label = service.Hotkey + " " + label
 		}
-		// The note's place is always kept: a tab doesn't change size
-		// (and push the others) when its music starts or stops.
-		if m := s.Model; m != nil && m.playerState.Playing {
-			label += "♪ "
-		} else {
-			label += "  "
+		tabs = append(tabs, tab{i, label})
+		width += lipgloss.Width(label) + 5 // padding, note and gap
+	}
+	a.tabRects = a.tabRects[:0]
+	compact := a.width > 0 && width > a.width
+	gap := " "
+	if compact && a.width < 5*len(tabs) {
+		gap = ""
+	}
+	var bar strings.Builder
+	if !compact {
+		bar.WriteByte(' ')
+	}
+	x := bar.Len()
+	for i, tab := range tabs {
+		label := tab.label
+		m := a.services[tab.index].Model
+		playing := m != nil && m.playerState.Playing
+		switch {
+		case compact:
+			available := a.width - len(gap)*(len(tabs)-1)
+			n := len(tabs)
+			cells := (i+1)*available/n - i*available/n
+			if cells == 0 {
+				continue
+			}
+			label = padRight(ansi.Truncate(label, cells, "…"), cells)
+		case playing:
+			label = " " + label + " ♪ "
+		default:
+			label = " " + label + "   "
 		}
 		st := lipgloss.NewStyle().Foreground(styles.ColorMuted)
-		switch i {
+		switch tab.index {
 		case a.active:
 			st = lipgloss.NewStyle().Bold(true).Reverse(true).Foreground(styles.ColorBorderFocus)
 		case a.hoverTab:
 			st = lipgloss.NewStyle().Bold(true).Foreground(styles.ColorFg).Underline(true)
 		}
-		rendered := st.Render(label)
-		w := lipgloss.Width(rendered)
-		a.tabRects = append(a.tabRects, hitZone{id: "tab", x: x, y: 0, w: w, h: 1, data: i})
-		x += w + 1
-		parts = append(parts, rendered)
+		if len(a.tabRects) > 0 {
+			bar.WriteString(gap)
+			x += len(gap)
+		}
+		w := lipgloss.Width(label)
+		a.tabRects = append(a.tabRects, hitZone{id: "tab", x: x, y: 0, w: w, h: 1, data: tab.index})
+		x += w
+		bar.WriteString(st.Render(label))
 	}
-	bar := " " + strings.Join(parts, " ")
-	hint := ""
-	pad := max(1, a.width-lipgloss.Width(bar)-lipgloss.Width(hint))
-	return bar + strings.Repeat(" ", pad) + hint
+	return bar.String() + strings.Repeat(" ", max(0, a.width-x))
 }
 
 func (a *App) View() tea.View {

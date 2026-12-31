@@ -115,8 +115,7 @@ func SystemTheme() Theme {
 	}
 }
 
-// DefaultTheme returns the built-in Tokyo Night / Catppuccin Mocha blend
-// (the "classic" theme). It is also the fallback for custom theme files.
+// DefaultTheme supplies the base colours for custom theme files.
 func DefaultTheme() Theme {
 	return Theme{
 		Primary:    "#C678DD",
@@ -141,34 +140,6 @@ func DefaultTheme() Theme {
 		ModeSearchBg:  "#61AFEF",
 		ModeCommandBg: "#E5C07B",
 		ModeChipFg:    "#1a1b26",
-	}
-}
-
-// DraculaTheme returns a Dracula-inspired color scheme.
-func DraculaTheme() Theme {
-	return Theme{
-		Primary:    "#ff79c6",
-		Secondary:  "#50fa7b",
-		Muted:      "#6272a4",
-		Error:      "#ff5555",
-		Fg:         "#f8f8f2",
-		Subtle:     "#8be9fd",
-		Bg:         "#282a36",
-		Love:       "#ff6e6e",
-		Active:     "#50fa7b",
-		Progress:   "#8be9fd",
-		Surface:    "#44475a",
-		Accent:     "#bd93f9",
-		AccentWarm: "#f1fa8c",
-		Bear:       "#ffb86c",
-		GlowPalette: [8]string{
-			"#282a36", "#383a52", "#44475a", "#6272a4",
-			"#9580ff", "#bd93f9", "#caa9fa", "#e9e0ff",
-		},
-		ModeNormalBg:  "#50fa7b",
-		ModeSearchBg:  "#8be9fd",
-		ModeCommandBg: "#f1fa8c",
-		ModeChipFg:    "#282a36",
 	}
 }
 
@@ -200,54 +171,24 @@ func GruvboxTheme() Theme {
 	}
 }
 
-// NordTheme returns a Nord-inspired color scheme.
-func NordTheme() Theme {
-	return Theme{
-		Primary:    "#b48ead",
-		Secondary:  "#a3be8c",
-		Muted:      "#4c566a",
-		Error:      "#bf616a",
-		Fg:         "#eceff4",
-		Subtle:     "#88c0d0",
-		Bg:         "#2e3440",
-		Love:       "#bf616a",
-		Active:     "#a3be8c",
-		Progress:   "#81a1c1",
-		Surface:    "#3b4252",
-		Accent:     "#5e81ac",
-		AccentWarm: "#ebcb8b",
-		Bear:       "#d08770",
-		GlowPalette: [8]string{
-			"#2e3440", "#3b4252", "#434c5e", "#4c566a",
-			"#81a1c1", "#88c0d0", "#8fbcbb", "#eceff4",
-		},
-		ModeNormalBg:  "#a3be8c",
-		ModeSearchBg:  "#88c0d0",
-		ModeCommandBg: "#ebcb8b",
-		ModeChipFg:    "#2e3440",
-	}
-}
-
 var builtinThemes = map[string]func() Theme{
 	"default": SystemTheme,
 	"system":  SystemTheme,
-	"classic": DefaultTheme,
-	"dracula": DraculaTheme,
 	"gruvbox": GruvboxTheme,
-	"nord":    NordTheme,
 	"mono":    MonoTheme,
 }
 
 // BuiltinThemeNames returns the list of built-in theme names ("default" is an
 // alias of "system").
 func BuiltinThemeNames() []string {
-	return []string{"system", "classic", "dracula", "gruvbox", "nord", "mono"}
+	return []string{"system", "gruvbox", "mono"}
 }
 
 // LoadTheme resolves name to a Theme. Resolution order:
 //  1. Built-in theme by name.
 //  2. File at <configDir>/themes/<name>.json.
-//  3. DefaultTheme on any error.
+//  3. SystemTheme for a retired built-in with no custom file.
+//  4. DefaultTheme on any error.
 //
 // The returned error is non-nil when a non-built-in name was requested but
 // the file could not be loaded or parsed. The returned Theme is always usable.
@@ -263,6 +204,12 @@ func LoadTheme(name, configDir string) (Theme, error) {
 	path := filepath.Join(configDir, "themes", name+".json")
 	data, err := os.ReadFile(path) //nolint:gosec // path is user-controlled config, not external input
 	if err != nil {
+		if os.IsNotExist(err) {
+			switch name {
+			case "classic", "dracula", "nord":
+				return SystemTheme(), nil
+			}
+		}
 		return DefaultTheme(), fmt.Errorf("theme %q: %w", name, err)
 	}
 

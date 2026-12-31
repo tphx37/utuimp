@@ -12,6 +12,7 @@ coverage.html
 # Release
 release_notes.md
 dist-darwin/
+dist-librespot/
 
 # Config (personal credentials must not be committed)
 .env
@@ -33,10 +34,6 @@ Thumbs.db
 
 # Agent state
 .sisyphus/
-
-# Cloudflare Wrangler
-.wrangler/
-worker/.wrangler/
 
 # Generated package metadata and Python cache
 /packaging-out/

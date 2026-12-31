@@ -305,9 +305,17 @@ func copyWithDesktopTool(s string) tea.Cmd {
 }
 
 // renderSongMenu draws the menu window.
+func (m *Model) songMenuWindow() (int, int) {
+	capacity := m.height - 7 - m.touchRows()
+	if m.songMenu.loading {
+		capacity--
+	}
+	return itemWindow(len(m.songMenu.items), m.songMenu.idx, capacity)
+}
+
 func (m *Model) renderSongMenu() string {
 	sm := m.songMenu
-	innerW := min(52, max(20, m.width-10))
+	innerW := min(52, max(1, m.width-6))
 	muted := styles.QueueItemMuted
 	sep := muted.Render(strings.Repeat("─", innerW))
 
@@ -326,7 +334,9 @@ func (m *Model) renderSongMenu() string {
 	case len(sm.items) == 0 && !sm.loading:
 		lines = append(lines, muted.Render(i18n.T("nothing to show for this song")))
 	default:
-		for i, it := range sm.items {
+		start, end := m.songMenuWindow()
+		for i := start; i < end; i++ {
+			it := sm.items[i]
 			if m.touchMode || m.tvMode {
 				prefix := "   "
 				if i == sm.idx {
@@ -349,7 +359,7 @@ func (m *Model) renderSongMenu() string {
 	if m.touchMode || m.tvMode {
 		footerHint = i18n.T("◀ Back")
 	}
-	lines = append(lines, sep, muted.Render(footerHint))
+	lines = append(lines, sep, muted.Render(truncateStr(footerHint, innerW)))
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -372,8 +382,9 @@ func (m *Model) registerSongMenuZones(box string) {
 	if sm.loading {
 		rowY++
 	}
-	for i := range sm.items {
-		m.addZone("songmenu:item", x+1, rowY+i, max(1, bw-2), 1, i)
+	start, end := m.songMenuWindow()
+	for i := start; i < end; i++ {
+		m.addZone("songmenu:item", x+1, rowY+i-start, max(1, bw-2), 1, i)
 	}
 	m.addZone("songmenu:close", x+1, y+bh-2, max(1, bw-2), 1)
 }

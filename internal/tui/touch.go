@@ -35,7 +35,7 @@ func (m *Model) contextActions() []touchMoreItem {
 	case m.touchBtnActive("library") || m.touchBtnActive("feed") || m.activePanel >= 0 && m.panels[m.activePanel] == m.historyP:
 		return []touchMoreItem{{"playnext", i18n.T("Play next")}, {"append", i18n.T("Add to queue")}}
 	case m.activePanel >= 0 && m.panels[m.activePanel] == m.eqP:
-		return []touchMoreItem{{"resetband", i18n.T("Reset band")}, {"reseteq", i18n.T("Reset all")}}
+		return []touchMoreItem{{"prevband", i18n.T("Previous band")}, {"nextband", i18n.T("Next band")}, {"resetband", i18n.T("Reset band")}, {"reseteq", i18n.T("Reset all")}}
 	}
 	return nil
 }
@@ -148,6 +148,12 @@ func (m *Model) handleTouchBtn(id string) tea.Cmd {
 		return cmd
 	case "touch:songmenu":
 		return m.openSongMenu()
+	case "touch:prevband", "touch:nextband":
+		key := tea.KeyLeft
+		if id == "touch:nextband" {
+			key = tea.KeyRight
+		}
+		return m.handleKey(tea.KeyPressMsg{Code: key})
 	case "touch:resetband":
 		return m.triggerKey("0")
 	case "touch:reseteq":
@@ -335,7 +341,7 @@ func (m *Model) execTouchMore(idx int) tea.Cmd {
 		m.cmdBuf = ""
 		m.cmdSuggIdx = 0
 		return nil
-	case "quieter", "louder", "newlist", "rename", "delete", "feed", "settings", "viz", "translate", "language", "source", "refresh", "raise", "lower", "promote", "remove", "playnext", "append", "resetband", "reseteq":
+	case "quieter", "louder", "newlist", "rename", "delete", "feed", "settings", "viz", "translate", "language", "source", "refresh", "raise", "lower", "promote", "remove", "playnext", "append", "prevband", "nextband", "resetband", "reseteq":
 		return m.handleTouchBtn("touch:" + items[idx].id)
 	case "playlist":
 		return m.addToPlaylistTarget()

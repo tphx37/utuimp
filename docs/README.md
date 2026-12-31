@@ -13,6 +13,7 @@ Everything about utuimp
 | [Configuration](configuration.md) | `utuimp setup`, every field of `config.json`, command-line flags, environment variables |
 | [Apple Music tokens](apple-music-tokens.md) | how utuimp gets the tokens Apple Music needs |
 | [Troubleshooting](troubleshooting.md) | common problems and how to fix them |
+| [Privacy policy](../PRIVACY.md) | local data, online services and privacy controls |
 
 ## Working on utuimp
 
@@ -23,6 +24,3 @@ Everything about utuimp
 | [Roadmap](roadmap.md) | what's done, in progress and planned |
 | [Changelog](../CHANGELOG.md) | what changed in each version |
 | [Credits](credits.md) | the projects and services utuimp is built on |
-
-The Apple Music token service has its own notes in
-[worker/README.md](../worker/README.md).

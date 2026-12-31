@@ -207,7 +207,7 @@ func (v *visualizer) encodeText(label string, now time.Time) string {
 		} else {
 			sb.WriteString(strings.Repeat(" ", tx))
 			sb.WriteString("\x1b[1;38;2;")
-			writeRGB(&sb, blend3(v.edge, [3]uint8{240, 240, 240}, alpha))
+			writeRGB(&sb, scale3([3]uint8{240, 240, 240}, alpha))
 			sb.WriteString(string(runes))
 			sb.WriteString("\x1b[0m")
 			sb.WriteString(strings.Repeat(" ", max(0, w-tx-len(runes))))

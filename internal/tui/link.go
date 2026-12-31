@@ -331,10 +331,14 @@ func (m *Model) runLinkOfferItem(it linkOfferItem) tea.Cmd {
 	return nil
 }
 
+func (m *Model) linkOfferWindow() (int, int) {
+	return itemWindow(len(m.linkOffer.items), m.linkOffer.idx, m.height-7-m.touchRows())
+}
+
 // renderLinkOffer draws the :link window.
 func (m *Model) renderLinkOffer() string {
 	lo := m.linkOffer
-	innerW := min(52, max(20, m.width-10))
+	innerW := min(52, max(1, m.width-6))
 	muted := styles.QueueItemMuted
 	sep := muted.Render(strings.Repeat("─", innerW))
 
@@ -363,7 +367,9 @@ func (m *Model) renderLinkOffer() string {
 			msg = msg[n:]
 		}
 	default:
-		for i, it := range lo.items {
+		start, end := m.linkOfferWindow()
+		for i := start; i < end; i++ {
+			it := lo.items[i]
 			num := styles.KeyName.Render(fmt.Sprintf("%d ", i+1))
 			label := truncateStr(it.label, innerW-4)
 			if i == lo.idx {
@@ -377,7 +383,7 @@ func (m *Model) renderLinkOffer() string {
 	if m.touchMode {
 		hint = "← " + i18n.T("Back")
 	}
-	lines = append(lines, sep, muted.Render(hint))
+	lines = append(lines, sep, muted.Render(truncateStr(hint, innerW)))
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

@@ -51,7 +51,7 @@ func DetectConsole() bool {
 // the theme's own colours in the slots ConsoleTheme refers to (9–14 only
 // until the first cover takes them over). A theme made
 // of palette indices (system) has no colours of its own, so it gets the
-// classic theme's.
+// default RGB colours.
 func ConsolePalette(t Theme) [16]color.RGBA {
 	if t.ANSI {
 		t = DefaultTheme()

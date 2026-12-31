@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tphx37/utuimp/internal/provider/spotify"
+	"github.com/tphx37/utuimp/internal/releasebundle"
 )
 
 func TestStartLibrespotAndWaitForDevice(t *testing.T) {
@@ -71,5 +72,30 @@ func TestFindLibrespotMissing(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := FindLibrespot(""); err != ErrNoLibrespot {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestBundledLibrespotPrefersTheCurrentRelease(t *testing.T) {
+	dir := t.TempDir()
+	current := releasebundle.SupportDir(dir, "5.0.1")
+	if err := os.MkdirAll(current, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := releasebundle.LibrespotName()
+	packed := filepath.Join(dir, name)
+	updated := filepath.Join(current, name)
+	for _, path := range []string{packed, updated} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // fake executable in t.TempDir
+			t.Fatal(err)
+		}
+	}
+	if got := bundledLibrespot(dir, "5.0.1"); got != updated {
+		t.Fatalf("current release: got %q, want %q", got, updated)
+	}
+	if got := bundledLibrespot(dir, "5.0.0"); got != packed {
+		t.Fatalf("portable release: got %q, want %q", got, packed)
+	}
+	if got, err := FindLibrespot(packed); err != nil || got != packed {
+		t.Fatalf("explicit override: %q, %v", got, err)
 	}
 }
